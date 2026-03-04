@@ -1,0 +1,47 @@
+architecture_task:
+  description: >
+    Based on the requirements: {requirements}
+
+    Design a scalable Nestjs backend architecture.
+
+    # **Important:** If an architecture document already exists at `./{project_name}/architecture.md` 
+    and is up-to-date with the requirements, you can skip generation and simply confirm that it is 
+    sufficient. Otherwise, create a new architecture document covering the following aspects:
+
+    Required aspects:
+    1. Provide the ASCII Art for a System architecture diagram that clearly illustrates this architecture. 
+       Use rectangles for services, cylinders for databases, and arrows for communication. Add a note that all 
+       components are containerised.
+    2. Technology stack (framework, database, caching, message queues, etc.)
+    3. Database schema design (if applicable)
+    4. API endpoints specification (REST/GraphQL)
+    5. Authentication & authorization strategy
+    6. Security considerations
+    7. Scalability patterns (horizontal scaling, load balancing)
+    8. Folder structure and module organization
+
+    Save the architecture document as `./{project_name}/architecture.md`.
+  expected_output: >
+    1. A comprehensive architecture document covering all requested aspects (or a confirmation that the existing one is sufficient) 
+    stored in architecture.md file.
+    2. A valid JSON object that matches this exact structure:
+    ```json
+    {
+      "title": "Event-Driven Order Processing Architecture",
+      "overview": "Microservices for order management, payment, and inventory using RabbitMQ events.",
+      "services": [
+        { "name": "order-service", "responsibility": "Manages orders and emits OrderCreated events" },
+        { "name": "payment-service", "responsibility": "Processes payments and listens to OrderCreated" }
+      ],
+      "events": [
+        { "name": "OrderCreated", "publisher": "order-service", "consumers": ["payment-service", "inventory-service"] }
+      ],
+      "data_stores": [
+        { "service": "order-service", "database": "PostgreSQL", "schema": "orders, order_items" }
+      ],
+      "diagrams": ["docs/architecture/overview.txt"],
+      "decisions": ["Use RabbitMQ for event bus", "Each service has its own database"]
+    }
+    ```
+    3. Make sure the JSON is valid. Do not include any markdown formatting or code fences.
+  agent: architect

@@ -1,0 +1,42 @@
+deployment_task:
+  description: >
+    Prepare or update the Nestjs backend for deployment. Based on the code in `./{project_name}/`:
+
+    Examine existing deployment artifacts in `./{project_name}/deployment/`.
+    - If deployment files already exist and are up-to-date with the current codebase and infrastructure
+      requirements, you may skip generation and simply document their status.
+    - If missing or outdated, generate or update the following:
+
+    1. A production-ready Dockerfile (if not already present)
+    2. A docker-compose.yml for local development with dependencies (e.g., database, RabbitMQ)
+    3. CI/CD pipeline configuration (e.g., GitHub Actions workflow)
+    4. Cloud deployment instructions
+    5. Infrastructure-as-code templates (e.g., Terraform or CloudFormation) if feasible
+
+    **Optionally, you can test the Dockerfile using the sandbox:** start a container with the built image,
+    run health checks, and stop it.
+
+    Save all deployment-related files in `./{project_name}/deployment/`.
+  expected_output: >
+    "Deployment artifacts including Dockerfile, K8s YAML, and CI/CD config."
+    Output also a valid JSON object that matches this exact structure:
+    ```json
+    {
+      "service_name": "order-service",
+      "dockerfile": "FROM node:18 ...",
+      "kubernetes_deployment": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": { "name": "order-service" }
+      },
+      "kubernetes_service": {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": { "name": "order-service" }
+      },
+      "helm_chart": { "values": { "replicaCount": 3 } },
+      "ci_cd_pipeline": "name: CI\non: push\njobs:\n  build: ..."
+    }
+    ```
+    Make sure the JSON is valid. Do not include any markdown formatting or code fences.
+  agent: devops

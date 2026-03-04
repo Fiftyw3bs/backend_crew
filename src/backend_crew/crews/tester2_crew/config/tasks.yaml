@@ -1,0 +1,139 @@
+test_execution_task:
+  description: >
+    Now that the test suite is ready in `./{project_name}/tests/`, you **must** run the tests
+    inside an isolated sandbox container using the code execution MCP server.
+
+    **Important:** 
+    - The `copy_project` tool always places the project into `/tmp/{project_name}`
+      inside the container (where `./{project_name}` is the base name of your local source directory).
+    - To create additional files inside the sandbox, use `write_file_sandbox` directly.
+    - If you need to retrieve files from the sandbox (e.g., test reports), use `copy_file_from_sandbox`.
+
+    **Recommended workflow:**
+
+    1. **Initialize a sandbox** with `sandbox_initialize`, specifying `node:lts-slim` as the image:
+       ```json
+       {
+         "name": "sandbox_initialize",
+         "arguments": {
+           "image": "node:lts-slim"
+         }
+       }
+       ```json
+       { "name": "sandbox_initialize", "arguments": { "image": "node:lts-slim" } }
+       ```
+       This returns a `container_id`.
+       **Important:** The default working directory of the container is /app, but you should always `cd` into `/tmp/{project_name}` before running any project-related commands, as this is where the project files will be located after copying.
+
+    2. **Copy the project files** into the sandbox using `copy_project`:
+       ```json
+       {
+         "name": "copy_project",
+         "arguments": {
+           "container_id": "the-container-id",
+           "local_src_dir": "./{project_name}"
+         }
+       }
+       ```
+       After this, the project will be located at `/tmp/{project_name}` inside the container.
+       **Important:** Ignore the `failed to extract tar archive: command exited with code 2` error, as it is expected due to the way files are copied. Feel free to continue with the next steps. Do not attempt to fix this error as it does not impact the availability of the files in the sandbox. If any file is missing, you can create it directly in the sandbox using `write_file_sandbox`. After copying, list the files in `/tmp/{project_name}` using `sandbox_exec` to confirm they are present before proceeding.
+
+    3. **If you need to create a helper script** (e.g., to set up test data), use `write_file_sandbox`:
+       ```json
+       {
+         "name": "write_file_sandbox",
+         "arguments": {
+           "container_id": "the-container-id",
+           "file_name": "setup-tests.js",
+           "file_contents": "const fs = require('fs');\n// ... your setup code ...",
+           "dest_dir": "/tmp/{project_name}"
+         }
+       }
+       ```
+
+    4. **Install dependencies** inside the sandbox. Change to the project directory and run `npm install`:
+       ```json
+       {
+         "name": "sandbox_exec",
+         "arguments": {
+           "container_id": "the-container-id",
+           "commands": [
+             "cd /tmp/{project_name} && npm install",
+           ]
+         }
+       }
+       ```
+
+    5. **Run the tests** from the same directory:
+       ```json
+       {
+         "name": "sandbox_exec",
+         "arguments": {
+           "container_id": "the-container-id",
+           "commands": [
+             "cd /tmp/{project_name} && npm test",
+           ]
+         }
+       }
+       ```
+       **Important:** Feel free to install any additional tools or dependencies you need inside the sandbox to run the tests (e.g., database clients, test reporters). You can do this by executing `npm install` or similar commands in the sandbox:
+       ```json
+       {
+         "name": "sandbox_exec",
+         "arguments": {
+           "container_id": "the-container-id",
+           "commands": [
+             "cd /tmp/{project_name} && npm install <package-name>",
+           ]
+         }
+       }
+       ```
+
+    6. **Optionally retrieve any generated files** (e.g., test reports) using `copy_file_from_sandbox`:
+       ```json
+       {
+         "name": "copy_file_from_sandbox",
+         "arguments": {
+           "container_id": "the-container-id",
+           "src_path": "/tmp/{project_name}/test-report.json",
+           "dest_path": "./{project_name}/test-report.json"
+         }
+       }
+       ```
+
+    7. **Stop the sandbox** after execution:
+       ```json
+       { "name": "sandbox_stop", "arguments": { "container_id": "the-container-id" } }
+       ```
+
+    **Important:** 
+    - Always `cd` into `/tmp/{project_name}` before running any project-related commands.
+    - Use `write_file_sandbox` to create files directly inside the sandbox.
+    - Use `copy_file_from_sandbox` to bring files back to the host for permanent storage.
+
+    **Provide a detailed test report** that includes:
+    - Which tests passed/failed (with output snippets)
+    - Any errors encountered and how they were resolved
+    - Coverage information (if available)
+    - **MCP Tool Usage**: List every sandbox tool you called and the purpose.
+
+    Save the final test report as `./{project_name}/test-report.md`.
+  expected_output: >
+    A detailed test report that includes evidence of sandbox tool usage and test outcomes.
+    Output also a valid JSON object that matches this exact structure:
+    ```json
+    {
+      "service_name": "order-service",
+      "test_suites": [
+        { "name": "Unit tests", "file": "order.service.spec.ts", "result": "passed" }
+      ],
+      "total_tests": 15,
+      "passed": 14,
+      "failed": 1,
+      "coverage": 92.5,
+      "issues_found": ["Edge case: negative quantity allowed"],
+      "recommendations": ["Add validation for negative quantities"]
+    }
+    ```
+    Make sure the JSON is valid. Do not include any markdown formatting or code fences.
+  agent: tester2

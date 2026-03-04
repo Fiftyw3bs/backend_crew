@@ -1,0 +1,51 @@
+development_task:
+  description: >
+    Using the architecture in `./{project_name}/architecture.md`, implement the NestJS backend.
+
+    **Crucial:** After you have written **all** necessary files using the file_writer tool, 
+    you MUST output a **single JSON object** that summarises the implementation. 
+    Do **NOT** output any tool calls, code, or explanations after this JSON.
+
+    The JSON must have exactly this structure:
+    {
+      "services": [
+        {
+          "service_name": "...",
+          "files": [{"path": "...", "content": "..."}],
+          "dependencies": [...],
+          "rabbitmq_exchanges": [...],
+          "rabbitmq_queues": [...],
+          "events_published": [...],
+          "events_subscribed": [...]
+        }
+      ]
+    }
+
+    If you have written all files, your final message must be this JSON and nothing else.
+  expected_output: "A valid JSON object with the above structure."
+  agent: developer
+
+file_not_found_fixing_task:
+  description: >    
+    Check for the existence of files specified in the development output. 
+    If any files are missing, generate them with meaningful implementation details based on the architecture...
+    **CRITICAL: After you have written ALL missing files, your FINAL message must be a SINGLE JSON OBJECT** 
+    that matches the DevelopmentImplementation schema exactly. Do NOT output any tool calls, explanations, 
+    or additional text. The JSON must be valid and contain the "services" key with all service details.
+
+    Example of the required JSON:
+    {
+      "services": [
+        {
+          "service_name": "...",
+          "files": [{"path": "...", "content": "..."}],
+          "dependencies": [...],
+          "rabbitmq_exchanges": [...],
+          "rabbitmq_queues": [...],
+          "events_published": [...],
+          "events_subscribed": [...]
+        }
+      ]
+    }
+  expected_output: "A valid JSON object with the above structure."
+  agent: file_not_found_fixer
