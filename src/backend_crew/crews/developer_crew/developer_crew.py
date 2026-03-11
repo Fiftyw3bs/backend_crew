@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 from typing import Any, List, Tuple
 from crewai import LLM, Agent, Crew, Task, TaskOutput
+from crewai.mcp import MCPServerStdio
 from crewai.project import CrewBase, agent, crew, task
 from crewai_tools import FileReadTool, DirectoryReadTool, FileWriterTool
 from crewai.agents.agent_builder.base_agent import BaseAgent
@@ -18,7 +19,7 @@ from backend_crew.tools.json_fencing_tool import FixJSONFencingTool
 #     return Agent(
 #         role="File Not Found Fixer",
 #         llm=LLM(
-#             model="qwen3-coder:30b",
+#             model=os.getenv("BASIC_CODING_OLLAMA_MODEL"),
 #             base_url="http://localhost:11434/v1",
 #             api_key="ollama",
 #         ),
@@ -32,7 +33,7 @@ def JsonFixerAgent():
     return Agent(
         role="JSON Formatting Specialist",
         llm=LLM(
-            model="qwen3-coder:30b",
+            model="qwen3-coder-next:q4_K_M",
             base_url="http://localhost:11434/v1",
             api_key="ollama",
         ),
@@ -50,12 +51,18 @@ class DeveloperCrew:
     tasks: List[Task]
 
     def __init__(self, correction_agent: Agent = None, base_path: str = "./sample-project"):
-        self.file_reader = FileReadTool(line_count=300)
+        self.file_reader = FileReadTool()
         self.dir_reader = DirectoryReadTool(directory=base_path)
         self.llm = LLM(
-            model="qwen3-coder-next:q4_K_M",
+            model=os.getenv("BASIC_CODING_OLLAMA_MODEL"),
             base_url="http://localhost:11434/v1",
             api_key="ollama"
+        )
+        self.mcp_deepseek = MCPServerStdio(
+            command="npx",  # update!
+            args=["-y", "deepseek-mcp-server"],
+            env={"DEEPSEEK_API_KEY": os.getenv("DEEPSEEK_API_KEY")},
+            cache_tools_list=True,
         )
         self.correction_agent = correction_agent
         self.file_writer = FileWriterTool(directory=base_path)
@@ -99,7 +106,8 @@ class DeveloperCrew:
             verbose=True,
             allow_delegation=False,
             llm=self.llm,
-            max_retries=100
+            max_retries=100,
+            mcps=[self.mcp_deepseek]
         )
 
     @agent
@@ -139,7 +147,7 @@ class DeveloperCrew:
             tasks=[self.development_task(), self.file_not_found_fixing_task()],
             verbose=True,
             function_calling_llm=LLM(
-                model="llama3.2:3b",
+                model=os.getenv("TOOL_CALLING_OLLAMA_MODEL"),
                 base_url="http://localhost:11434/v1",
                 api_key="ollama"
             ),

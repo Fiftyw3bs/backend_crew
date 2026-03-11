@@ -2,11 +2,12 @@ development_task:
   description: >
     Using the architecture in `./{project_name}/architecture.md`, implement the NestJS backend.
 
-    **Crucial:** After you have written **all** necessary files using the file_writer tool, 
+    **Crucial:** After you have written **all** necessary files using the file_writer_tool, 
     you MUST output a **single JSON object** that summarises the implementation. 
     Do **NOT** output any tool calls, code, or explanations after this JSON.
 
     The JSON must have exactly this structure:
+    ```json
     {
       "services": [
         {
@@ -20,7 +21,9 @@ development_task:
         }
       ]
     }
-
+    ````
+    Use the folder structure provided in the architecture.md document.
+    Use the Deepseek MCP Server for generating more efficient code using the chat_completion tool
     If you have written all files, your final message must be this JSON and nothing else.
   expected_output: "A valid JSON object with the above structure."
   agent: developer

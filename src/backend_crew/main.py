@@ -44,21 +44,21 @@ class SoftwareDevelopmentFlow(Flow[SoftwareDevState]):
         print(f"\nProject directory: {self.state.project_name}/\n")
         return self.state
 
-    @listen(get_user_input)
-    def run_architecture_task(self, state):
-        """Run the architecture design task."""
-        print("Running architecture task...")
-        inputs = {
-            "project_name": self.state.project_name,
-            "requirements": self.state.requirements
-        }
-        result = ArchitectCrew().crew().kickoff(inputs=inputs)
-        # Parse JSON output from the agent
-        self.state.architecture_output = json.loads(result.raw)
-        print("Architecture task completed.")
-        return self.state
+    # @listen(get_user_input)
+    # def run_architecture_task(self, state):
+    #     """Run the architecture design task."""
+    #     print("Running architecture task...")
+    #     inputs = {
+    #         "project_name": self.state.project_name,
+    #         "requirements": self.state.requirements
+    #     }
+    #     result = ArchitectCrew().crew().kickoff(inputs=inputs)
+    #     # Parse JSON output from the agent
+    #     self.state.architecture_output = json.loads(result.raw)
+    #     print("Architecture task completed.")
+    #     return self.state
 
-    @listen(run_architecture_task)
+    @listen(get_user_input) # run_architecture_task)
     def run_development_task(self, state):
         """Run the development (implementation) task."""
         print("Running development task...")

@@ -34,7 +34,7 @@ class ReviewerCrew:
             agents=[self.agent()],
             tasks=[self.task()],
             function_calling_llm=LLM(
-                model="llama3.2:3b",
+                model=os.getenv("TOOL_CALLING_OLLAMA_MODEL"),
                 base_url="http://localhost:11434/v1",
                 api_key="ollama"
             ),

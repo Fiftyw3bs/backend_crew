@@ -26,7 +26,7 @@ class ArchitectCrew:
 
         # LLM setup (customize as needed)
         self.llm = LLM(
-            model="qwen3-coder:30b",
+            model=os.getenv("BASIC_CODING_OLLAMA_MODEL"),
             base_url="http://localhost:11434/v1",
             api_key="ollama"
         )
@@ -52,7 +52,7 @@ class ArchitectCrew:
             tasks=[self.architecture_task()],
             verbose=True,
             function_calling_llm=LLM(
-                model="llama3.2:3b",
+                model=os.getenv("TOOL_CALLING_OLLAMA_MODEL"),
                 base_url="http://localhost:11434/v1",
                 api_key="ollama"
             ),
