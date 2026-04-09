@@ -1,0 +1,92 @@
+test_generation_task:
+  description: >
+    Generate unit and integration tests for the NestJS backend in `./{project_name}/`,
+    placing all test files inside `./{project_name}/test/`.
+
+    **Process:**
+    1. Use `DirectoryReadTool` to scan all `.ts` files under `src/` (excluding `*.spec.ts`).
+    2. First determine a list of files that require tests (e.g., controllers, services, guards, interceptors).
+    3. Exclude testing .module.ts and main.ts files as they typically contain no logic.
+    4. For each source file, map it to a corresponding test file under `test/` preserving sub‑paths:
+       - Example: `src/user/user.service.ts` → `test/user/user.service.spec.ts`
+       - Example: `src/auth/guards/jwt.guard.ts` → `test/auth/guards/jwt.guard.spec.ts`
+    5. Follow NestJS testing conventions: `Test.createTestingModule`, mock providers, use `jest`.
+    6. If a test file already exists under `test/`, **do not** overwrite it – skip generation for that file.
+    7. Use `FileWriterTool` to write new test files, automatically creating any missing sub‑directories inside `test/`.
+    8. Ensure generated tests cover edge cases and have meaningful assertions, not just basic coverage.
+    9. After writing all tests, output a JSON summary:
+
+    ```json
+    {
+      "generated_tests": [
+        { "source_file": "src/user/user.service.ts", "test_file": "test/user/user.service.spec.ts" }
+      ],
+      "skipped_existing": ["test/auth/auth.controller.spec.ts"]
+    }
+    ```
+  expected_output: "A JSON object with generated_tests and skipped_existing arrays."
+  agent: test_generator
+
+test_execution_task:
+  description: >
+    Execute Jest tests inside a sandbox container using the MCP sandbox server.
+    Tests are located in the `./{project_name}/test/` folder.
+
+    **Workflow (sandbox):**
+    1. Initialize a container: `node:lts-slim`.
+    2. Copy the project into `/tmp/{project_name}` using `copy_project`.
+    3. Install dependencies: `cd /tmp/{project_name} && npm install`.
+    4. Ensure Jest is configured – if no `jest.config.js` exists, create one with:
+       ```js
+       module.exports = {
+         preset: 'ts-jest',
+         testEnvironment: 'node',
+         roots: ['<rootDir>/test'],
+         testRegex: '.*\\.spec\\.ts$',
+         moduleNameMapper: {
+           '^src/(.*)$': '<rootDir>/src/$1'  // if source imports use `src/` aliases
+         }
+       };
+       ```
+    5. Run tests with coverage: `npm test -- --json --outputFile=test-results.json --coverage`.
+    6. Capture exit code and retrieve `test-results.json` and coverage report to `./{project_name}/`.
+    7. Stop the container.
+
+    **Output:** Produce a JSON report (via `output_json`) with:
+    - `passed`: boolean
+    - `num_total_tests`, `num_passed`, `num_failed`
+    - `failures`: array of objects with `title`, `message`, `stack`, `file` (paths relative to project root)
+    - `coverage`: object with line, branch, function coverage percentages
+    - `command_executed`: the exact test command
+    - `exit_code`
+
+    Save a human-readable report as `./{project_name}/test-report.md`.
+  expected_output: "A valid JSON object with test results and coverage."
+  agent: test_runner
+
+test_fixing_task:
+  description: >
+    Fix failing tests based on the output of `test_execution_task`, `./{project_name}/test-report.md` or `./{project_name}/test-results.json`.
+    All test files reside in `./{project_name}/test/`.
+
+    **Process:**
+    1. Read the test execution report (JSON from previous task).
+    2. For each failure, determine if the bug is in:
+       - the **test code** (wrong assertions, missing mocks) → modify the corresponding `*.spec.ts` file inside `test/`
+       - the **source code** (actual implementation bug) → modify `src/**/*.ts`
+    3. Apply minimal changes to fix the failure.
+    4. After all fixes, re-run tests (via the same sandbox workflow) to confirm.
+    5. Output a JSON summary:
+
+    ```json
+    {
+      "fixed_errors": ["error message 1", "error message 2"],
+      "unresolved_errors": [],
+      "modified_files": [
+        "src/user/user.service.ts",
+        "test/user/user.service.spec.ts"
+      ]
+    }
+    ```
+  expected_output: "A JSON object with fixed/unresolved errors and modified files."
+  agent: test_fixer

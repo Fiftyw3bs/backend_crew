@@ -1,31 +1,78 @@
-review_task:
+environment_setup_task:
   description: >
-    You are the reviewer responsible for ensuring that the implementation by the development and testing 
-    agents meets the architectural design and quality standards. After the test execution task is completed, 
-    analyze the test report and determine whether any test failures are due to issues in the tests themselves 
-    or if they indicate problems with the implementation that require regeneration.
+    Validate and provision third‑party services based on `./{project_name}/architecture.md`.
 
-    Ensure that, in the test files, the right APIs/methods are being tested/called.
+    **Steps:**
+    1. Use `FileReadTool` to locate and read the architecture document.
+    2. Extract a list of required services (e.g., Redis, RabbitMQ, PostgreSQL).
+    3. For each service, check availability:
+       - Redis: `redis-cli ping`
+       - RabbitMQ: `rabbitmqctl status`
+       - PostgreSQL: `pg_isready`
+    4. If a service is missing:
+       - In the sandbox (Debian/Ubuntu‑based), install using `apt-get update && apt-get install -y <package>`.
+       - If the service requires a daemon, start it (e.g., `redis-server --daemonize yes`).
+    5. Update configuration files (e.g., `.env`, `ormconfig.json`) with correct connection strings.
+    6. Output a JSON summary:
 
-  expected_output: |
-    A comprehensive review of the test report, including:
-    - Identification of any test failures and their root causes (test issues vs. implementation issues)
-    - Recommendations for next steps (e.g., regenerate tests, fix code, or confirm that no changes are needed)
-    - If regeneration is needed, specify which tasks should be re-run and any specific instructions for the agents involved.
-    Only output a valid JSON object that matches this exact structure:
     ```json
     {
-      "service_name": "order-service",
-      "reviewed_files": ["src/order.service.ts", "src/order.controller.ts"],
-      "comments": [
-        { "line": 23, "message": "Missing error handling", "severity": "warning" }
-      ],
-      "security_concerns": ["SQL injection in raw query"],
-      "performance_concerns": ["N+1 query in getOrders"],
-      "style_violations": ["Missing semicolons"],
-      "approval_status": "changes_requested",
-      "summary": "Overall good, but needs fixes before merge."
+      "services_checked": ["redis", "rabbitmq"],
+      "services_installed": ["redis"],
+      "services_already_present": ["rabbitmq"],
+      "config_updates": [".env", "config/rabbitmq.ts"],
+      "success": true
     }
     ```
-    Make sure the JSON is valid. Do not include any markdown formatting or code fences.
-  agent: reviewer
+  expected_output: "JSON object with service validation results."
+  agent: env_setup_agent
+
+application_run_task:
+  description: >
+    Build and start the NestJS application inside the sandbox.
+    Working directory: `/tmp/{project_name}`.
+
+    **Workflow:**
+    1. Install dependencies: `npm install` (if not already done).
+    2. Build the app: `npm run build` (or `nest build`).
+    3. Start the app in background: `node dist/main.js > app.log 2>&1 &`
+    4. Wait up to 10 seconds for startup, then check `app.log` for errors.
+    5. Verify that the app listens on the expected port (default 3000) using `curl` or `netstat`.
+    6. If any error appears (e.g., `Error: Cannot find module`, `ECONNREFUSED`), capture it.
+    7. Produce a JSON report:
+
+    ```json
+    {
+      "started_successfully": false,
+      "error_log": "Error: connect ECONNREFUSED 127.0.0.1:6379",
+      "port_listening": false,
+      "exit_code": 1
+    }
+    ```
+  expected_output: "JSON object with application startup status and error logs."
+  agent: app_runner_agent
+
+issue_fixing_task:
+  description: >
+    Fix any failures reported by `environment_setup_task` or `application_run_task`.
+
+    **Process:**
+    1. Read the output of the two previous tasks.
+    2. For each failure:
+       - Missing service → install/start it (already done in env setup, but fix if still missing).
+       - Missing environment variable → update `.env` file.
+       - Module not found → install missing npm package or fix import paths.
+       - Connection refused → adjust host/port in configuration.
+    3. Apply minimal, safe changes.
+    4. Re‑run the `application_run_task` to verify the fix.
+    5. Output a JSON summary:
+
+    ```json
+    {
+      "fixed_errors": ["Redis connection refused → fixed by starting redis-server"],
+      "unresolved_errors": [],
+      "modified_files": [".env", "src/config/redis.config.ts"]
+    }
+    ```
+  expected_output: "JSON object with fixed/unresolved errors and modified files."
+  agent: issue_fixer_agent

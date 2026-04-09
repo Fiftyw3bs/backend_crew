@@ -15,14 +15,15 @@ class DevOpsCrew:
     agents: List[BaseAgent]
     tasks: List[Task]
     
-    def __init__(self):
+    def __init__(self, base_path):
         self.file_reader = FileReadTool()
         self.file_writer = FileWriterTool()
-        self.dir_reader = DirectoryReadTool(directory="./sample-project")
+        self.dir_reader = DirectoryReadTool(directory=base_path)
         self.llm = LLM(
-            model=os.getenv("BASIC_CODING_OLLAMA_MODEL"),
-            base_url="http://localhost:11434/v1",
-            api_key="ollama"
+            model="deepseek/deepseek-coder",
+            base_url="https://api.deepseek.com/v1",
+            api_key=os.getenv("DEEPSEEK_API_KEY"),
+            temperature=0.7
         )
 
     @agent
@@ -31,7 +32,8 @@ class DevOpsCrew:
             config=self.agents_config['devops'],
             tools=[self.file_reader, self.file_writer, self.dir_reader],
             llm=self.llm,
-            verbose=True
+            max_iter=100,
+            # verbose=True
         )
 
     @task

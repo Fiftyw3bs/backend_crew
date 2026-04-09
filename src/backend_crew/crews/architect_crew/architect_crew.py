@@ -6,9 +6,9 @@ from typing import List
 from crewai.agents.agent_builder.base_agent import BaseAgent
 
 from backend_crew.crews.guardrail import ensure_not_empty
+from backend_crew.crews.llms import deepseek
 from backend_crew.crews.schema import ArchitectureDesign
 # from backend_crew.crews.memory import embedder
-
 
 @CrewBase
 class ArchitectCrew:
@@ -17,19 +17,14 @@ class ArchitectCrew:
     agents: List[BaseAgent]
     tasks: List[Task]
 
-    def __init__(self):
+    def __init__(self, base_path: str):
         # Initialize tools
         self.file_writer = FileWriterTool()
         self.file_reader = FileReadTool()
-        self.dir_reader = DirectoryReadTool(
-            directory="./sample-project")  # will be updated via inputs
+        self.dir_reader = DirectoryReadTool(directory=base_path)  # will be updated via inputs
 
         # LLM setup (customize as needed)
-        self.llm = LLM(
-            model=os.getenv("BASIC_CODING_OLLAMA_MODEL"),
-            base_url="http://localhost:11434/v1",
-            api_key="ollama"
-        )
+        self.llm = deepseek
 
     @agent
     def architect(self) -> Agent:
@@ -38,12 +33,13 @@ class ArchitectCrew:
             tools=[self.file_reader, self.file_writer, self.dir_reader],
             verbose=True,
             allow_delegation=True,
+            max_iter=100,
             llm=self.llm
         )
 
     @task
     def architecture_task(self) -> Task:
-        return Task(config=self.tasks_config['architecture_task'], output_json=ArchitectureDesign, context=[], guardrails=[ensure_not_empty], guardrail_max_retries=3)
+        return Task(config=self.tasks_config['architecture_task'], output_json=ArchitectureDesign, context=[], guardrails=[ensure_not_empty], guardrail_max_retries=5)
 
     @crew
     def crew(self) -> Crew:

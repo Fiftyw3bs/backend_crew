@@ -25,7 +25,7 @@ class ServiceFile(BaseModel):
 class ServiceImplementation(BaseModel):
     """Output from a Developer agent: implementation details for one service."""
     service_name: str = Field(..., description="Name of the implemented service")
-    files: List[ServiceFile] = Field(..., description="List of file paths for this service and their content")
+    files: List[str] = Field(..., description="List of file paths for this service")
     dependencies: List[str] = Field(..., description="NPM packages or other dependencies")
     rabbitmq_exchanges: List[str] = Field(..., description="Exchanges declared by this service")
     rabbitmq_queues: List[str] = Field(..., description="Queues bound by this service")

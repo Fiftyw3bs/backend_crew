@@ -1,0 +1,47 @@
+# backend_crew — Cursor rules
+
+## What this is
+
+- Python package orchestrating multiple **CrewAI** crews in a **Flow** (`pyproject.toml`: `[tool.crewai] type = "flow"`).
+- **Stack**: Python `>=3.10,<3.14`, `crewai[tools]==1.9.3`, Pydantic v2, Hatchling. Entry points: `kickoff`, `run_crew`, `plot`, `run_with_trigger` → `backend_crew.main`.
+- Orchestration lives in `src/backend_crew/main.py` (`SoftwareDevelopmentFlow`, `SoftwareDevState`). Flow steps are often toggled via comments while iterating; generated/sample app output may live under a `project_name` directory (e.g. `./sample-project`).
+
+## Directory layout
+
+- **Package root**: `src/backend_crew/`.
+- **Crews**: `src/backend_crew/crews/<name>_crew/` with:
+  - `<name>_crew.py` — `@CrewBase`, `@agent` / `@task` / `@crew`, tools, LLM setup.
+  - `config/agents.yaml` and `config/tasks.yaml` — roles, goals, backstories, task text.
+- **Shared output models**: `src/backend_crew/crews/schema.py` — extend here when introducing new structured agent outputs consumed across steps.
+- **Guardrails**: `src/backend_crew/crews/guardrail.py` — e.g. `ensure_not_empty` for JSON quality checks.
+- **Custom tools**: `src/backend_crew/tools/` — shared tools (JSON repair, linters, etc.).
+
+Imports use the installed package name: `from backend_crew....`.
+
+## Adding or changing a crew
+
+- Mirror an existing crew folder: `*_crew.py` + `config/agents.yaml` + `config/tasks.yaml`.
+- Keep YAML keys aligned with Python: `@agent` / `@task` method names must match what `agents_config` / `tasks_config` expect (e.g. `self.agents_config['developer']`).
+- If the crew’s **output shape** changes, update **both** `tasks.yaml` (instructions to the model) **and** `schema.py` (Pydantic models), and any `Flow` state fields in `main.py` that store that output.
+
+## JSON output contract
+
+- Many steps use `json.loads(result.raw)` or Pydantic `model_validate_json(result.raw)`.
+- Tasks using `ensure_not_empty` (and similar guardrails) must produce **raw JSON only** — **no** markdown code fences (no ` ```json ` blocks). Task descriptions should tell agents to emit parseable JSON matching the schema.
+- Example: new structured output → add a model in `schema.py`, then wire parsing in the crew or flow the same way as existing `ArchitectureDesign` / `DevelopmentImplementation` flows.
+
+## LLM and secrets
+
+- **Never** commit API keys or tokens. Follow existing patterns: `os.getenv("DEEPSEEK_API_KEY")`, local Ollama `base_url` where used, etc.
+- When adding env vars, document the name in code comments or task text; do not embed real values.
+
+## MCP and external tools
+
+- The linter crew uses a **vendored** [lsp-mcp-server](https://github.com/ProfessioneIT/lsp-mcp-server) at `vendor/lsp-mcp-server/` (build: `npm install && npm run build`). Optional env: `LSP_MCP_SERVER_SCRIPT` (path to `dist/index.js`), `LSP_WORKSPACE_ROOT` / `LSP_CONFIG_PATH` / `LSP_MCP_CREWAI_COMPAT` — see `build_lsp_mcp_env` in `linter_crew.py`.
+- Some crews use `crewai.mcp.MCPServerStdio` (e.g. TypeScript/LSP analysis). **Do not** commit machine-specific absolute paths; prefer environment variables, config, or documented placeholders so other machines can override.
+
+## Editing discipline
+
+- Match existing style: type hints, `CrewBase` patterns, tool wiring.
+- Keep changes **minimal and scoped**: do not refactor unrelated crews or rename public models without updating all consumers (`main.py`, other crews, YAML).
+- Optional: for file-scoped AI rules later, Cursor supports `.cursor/rules/*.mdc` with `globs`; this file remains the project-wide baseline.
