@@ -1,0 +1,6 @@
+[submodule "libs/agentic-awesome-skills"]
+	path = libs/agentic-awesome-skills
+	url = https://github.com/sickn33/agentic-awesome-skills/
+[submodule "libs/nestjs-skills"]
+	path = libs/nestjs-skills
+	url = https://github.com/amirtaherkhani/nestjs-skills
