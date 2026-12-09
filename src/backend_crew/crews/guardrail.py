@@ -1,82 +1,53 @@
-
 import json
+import re
 from typing import Any, Tuple
 
 from crewai import TaskOutput
-import re
 
-_FENCE_PATTERN = re.compile(
-    r"^\s*```(?:json)?\s*\n?(.*?)\n?```\s*$",
-    re.DOTALL | re.IGNORECASE,
-)
+_FENCE = re.compile(r"^\s*```(?:json)?\s*\n?(.*?)\n?```\s*$", re.DOTALL | re.IGNORECASE)
 
 
-def _normalize_json_text(raw: str) -> str:
-    """Strip a single surrounding markdown code fence if present; otherwise return stripped raw."""
-    text = raw.strip()
-    m = _FENCE_PATTERN.match(text)
-    if m:
-        return m.group(1).strip()
-    return text
+def _unwrap(raw: str) -> str:
+    m = _FENCE.match(raw.strip())
+    return m.group(1).strip() if m else raw.strip()
 
 
-def _parse_json_payload(text: str) -> Any:
-    """Parse JSON, accepting optional fences and leading/trailing non-JSON prose."""
-    normalized = _normalize_json_text(text)
+def parse_json_payload(raw: str) -> Any:
+    text = _unwrap(raw)
     try:
-        return json.loads(normalized)
+        return json.loads(text)
     except json.JSONDecodeError:
         pass
-    decoder = json.JSONDecoder()
+    dec = json.JSONDecoder()
     for opener in ("{", "["):
-        idx = normalized.find(opener)
+        idx = text.find(opener)
         if idx == -1:
             continue
         try:
-            data, _end = decoder.raw_decode(normalized, idx)
+            data, _ = dec.raw_decode(text, idx)
             return data
         except json.JSONDecodeError:
             continue
     raise ValueError("No JSON object or array found")
 
 
-def ensure_not_empty(result: TaskOutput) -> Tuple[bool, Any]:
-    raw = result.raw.strip()
-
-    # Remove optional markdown code fence that wraps the entire string
-    if raw.startswith("```") and raw.endswith("```"):
-        # Remove the first and last triple backticks
-        lines = raw.splitlines()
-        if lines[0].startswith("```"):
-            lines.pop(0)
-        if lines and lines[-1].startswith("```"):
-            lines.pop()
-        raw = "\n".join(lines).strip()
-
-    # Only consider the string as JSON if it starts with { or [
-    if not (raw.startswith("{") or raw.startswith("[")):
-        return (False, "Invalid JSON format. Emit a single JSON object (optional ```json fence is stripped).")
-
+def valid_json_syntax(result: TaskOutput) -> Tuple[bool, Any]:
+    """Checks *only* that the payload is syntactically valid JSON. No schema assumptions."""
     try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        return (False, "Invalid JSON format. Emit a single JSON object (optional ```json fence is stripped).")
+        return True, parse_json_payload(result.raw)
+    except ValueError as e:
+        return False, f"Output is not valid JSON: {e}"
 
+
+def valid_architecture(result: TaskOutput) -> Tuple[bool, Any]:
+    """Architect-only: enforces the services contract."""
     try:
-        if isinstance(data, dict) and not data:
-            return (False, "Guardrail failed: The JSON object is an empty dictionary '{}'.")
-
-        if isinstance(data, dict):
-            if not data.values():
-                return (False, "Guardrail failed: The JSON dictionary contains no values.")
-            for key, value in data.items():
-                if isinstance(value, dict) and not value:
-                    return (False, f"Guardrail failed: The mapping for key '{key}' is an empty dictionary {{}}.")
-
-                if isinstance(value, list) and not value and key not in ("reports",):
-                    if key == "fix_files" and data.get("success") is False:
-                        continue
-                    return (False, f"Guardrail failed: The list for key '{key}' is empty [].")
-        return (True, json.dumps(data))
-    except Exception:
-        return (False, "Error during check")
+        data = parse_json_payload(result.raw)
+    except ValueError as e:
+        return False, f"Not valid JSON: {e}"
+    if not isinstance(data, dict) or not data.get("services"):
+        return False, "Missing or empty 'services' array."
+    for svc in data["services"]:
+        if not svc.get("files"):
+            return False, f"Service '{svc.get('name')}' has no files."
+    return True, data

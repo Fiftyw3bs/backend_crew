@@ -1,14 +1,21 @@
 import os
-from crewai import LLM, Agent, Crew, Task
-from crewai.project import CrewBase, agent, crew, task
-from crewai_tools import FileReadTool, FileWriterTool, DirectoryReadTool
 from typing import List
-from crewai.agents.agent_builder.base_agent import BaseAgent
 
-from backend_crew.crews.guardrail import ensure_not_empty
-from backend_crew.crews.llms import deepseek
+from crewai import LLM, Agent, Crew, Task
+from crewai.agents.agent_builder.base_agent import BaseAgent
+from crewai.project import CrewBase, agent, crew, task
+from crewai_tools import DirectoryReadTool, FileReadTool, FileWriterTool
+
+from backend_crew.crews.guardrail import valid_architecture, valid_json_syntax
+from backend_crew.crews.llms import deepseek, qwen38_27b
 from backend_crew.crews.schema import ArchitectureDesign
+from backend_crew.skills.brainstorming import brainstorming_skills
+from backend_crew.skills.nestjs import activated_nestjs_skills
+from backend_crew.skills.nodejs import nodejs_skills
+from backend_crew.tools.rag import rag_tool
+
 # from backend_crew.crews.memory import embedder
+
 
 @CrewBase
 class ArchitectCrew:
@@ -21,25 +28,34 @@ class ArchitectCrew:
         # Initialize tools
         self.file_writer = FileWriterTool()
         self.file_reader = FileReadTool()
-        self.dir_reader = DirectoryReadTool(directory=base_path)  # will be updated via inputs
+        self.dir_reader = DirectoryReadTool(
+            directory=base_path
+        )  # will be updated via inputs
 
         # LLM setup (customize as needed)
-        self.llm = deepseek
+        self.llm = qwen38_27b
 
     @agent
     def architect(self) -> Agent:
         return Agent(
-            config=self.agents_config['architect'],
-            tools=[self.file_reader, self.file_writer, self.dir_reader],
+            config=self.agents_config["architect"],
+            tools=[self.file_reader, self.file_writer, self.dir_reader], # , rag_tool],
             verbose=True,
-            allow_delegation=True,
+            allow_delegation=False,
             max_iter=100,
-            llm=self.llm
+            llm=self.llm,
+            skills=brainstorming_skills + nodejs_skills + activated_nestjs_skills
         )
 
     @task
     def architecture_task(self) -> Task:
-        return Task(config=self.tasks_config['architecture_task'], output_json=ArchitectureDesign, context=[], guardrails=[ensure_not_empty], guardrail_max_retries=5)
+        return Task(
+            config=self.tasks_config["architecture_task"],
+            agent=self.architect(),
+            output_json=ArchitectureDesign,   # this already enforces the schema
+            guardrails=[valid_json_syntax],  # ← delete: redundant + wrong
+            guardrail_max_retries=0,
+        )
 
     @crew
     def crew(self) -> Crew:
@@ -47,10 +63,13 @@ class ArchitectCrew:
             agents=[self.architect()],
             tasks=[self.architecture_task()],
             verbose=True,
-            function_calling_llm=LLM(
-                model=os.getenv("TOOL_CALLING_OLLAMA_MODEL"),
-                base_url="http://localhost:11434/v1",
-                api_key="ollama"
+            function_calling_llm=os.getenv("TOOL_CALLING_OLLAMA_MODEL"),
+            prompt_file=os.path.join(
+                os.path.dirname(os.path.abspath(__file__)),
+                "..",
+                "..",
+                "custom_prompts",
+                "git.json",
             ),
             # memory=True,
             # embedder={"provider": "ollama", "config": {"model_name": "mxbai-embed-large:335m"}},

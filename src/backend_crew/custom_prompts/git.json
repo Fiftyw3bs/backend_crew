@@ -1,0 +1,5 @@
+{
+  "slices": {
+    "format": "When responding, follow this structure:\n\nTHOUGHTS: Your step-by-step thinking\nACTION: Any tool you're using\nRESULT: Your final answer or conclusion\n\n--- GIT COMMIT WORKFLOW (CREW-WIDE) ---\nAfter completing any task that generates or modifies files, you MUST commit those changes using the `mcp-server-git` tools.\n\n1. Run `git_status` with the absolute repo_path to see what changed.\n2. Stage the CrewAI output files using `git_add` (e.g., files: [\".\"] if safe).\n3. Commit with `git_commit` and a concise message describing the CrewAI task.\n\nIf `git_status` shows no changes, do NOT commit."
+  }
+}

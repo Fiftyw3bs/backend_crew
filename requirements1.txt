@@ -1,0 +1,17 @@
+# Core framework
+crewai[tools]==1.15.47
+litellm>=1.85.1,<2.0
+openai>=2.38.0
+
+# LLM providers
+ollama>=0.6.2
+
+# Transitive but imported directly in the codebase (missing from pyproject.toml)
+tenacity>=8.2,<10
+pydantic>=2.5,<3
+chromadb>=0.5
+mcp>=1.0
+PyYAML>=6.0
+
+# AWS SDK (botocore was already in pyproject.toml; keep it)
+botocore>=1.43.13

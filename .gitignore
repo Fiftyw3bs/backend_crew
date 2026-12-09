@@ -2,9 +2,5 @@
 __pycache__/
 lib/
 .DS_Store
-
+node_modules
 sample*
-.venv
-
-# Vendored Node MCP (lsp-mcp-server); keep package-lock + dist, not node_modules
-vendor/lsp-mcp-server/node_modules/

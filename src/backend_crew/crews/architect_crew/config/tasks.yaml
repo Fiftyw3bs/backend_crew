@@ -1,10 +1,14 @@
 architecture_task:
   description: >
-    Based on the requirements: {requirements}
+    Read the approved PRD at `{prd_path}`. Every architectural decision you make
+    must be traceable to a `req_id` in that document. Design against the PRD,
+    not against the raw request — the PRD is the contract.
+
+    Requirements (raw, for context only): {requirements}
 
     Design a scalable Nestjs backend architecture.
 
-    # **Important:** If an architecture document already exists at `./{project_name}/architecture.md` 
+    # **Important:** If an architecture document already exists at `./{project_name}/reports/architecture.md` 
     and is up-to-date with the requirements, you can skip generation and simply confirm that it is 
     sufficient. Otherwise, create a new architecture document covering the following aspects:
 
@@ -20,7 +24,7 @@ architecture_task:
     7. Scalability patterns (horizontal scaling, load balancing)
     8. Folder structure and module organization
 
-    Save the architecture document as `./{project_name}/architecture.md`.
+    Save the architecture document as `./{project_name}/reports/architecture.md`.
   expected_output: >
     1. A comprehensive architecture document covering all requested aspects (or a confirmation that the existing one is sufficient) 
     stored in architecture.md file.

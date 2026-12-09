@@ -1,11 +1,25 @@
 development_task:
   description: >
-    Using the architecture in `./{project_name}/architecture.md`, implement the NestJS backend.
+    Using the architecture in `./{project_name}/reports/architecture.md`, implement the NestJS backend.
 
-    **Step-by-step process:**
+    Implement the following work packages in OpenProject:
+
+    {tickets}
+
+    **Process:**
+    1. For each ticket, call `get_work_package` with its `id` to read the
+       full description and acceptance criteria.
+    2. After implementing the code locally, call `add_work_package_comment` to:
+       - append a comment with the commit hash or file paths changed
+    3. After commenting, call `update_work_package` to:
+       - set `status` to the resolved "Resolved" status id
+    4. Never change the ticket's `type` or `project` fields.
+
+    **Important:**
     1. Check the content of `./{project_name}/src` (if it exists) and only generate missing files.
     2. Ensure files imported by existing files are not missing.
     3. Use the `file_writer_tool` to create **all** required files.
+    3a. Commit all files using `mcp-server-git` MCP server
     4. After **all** files are written, produce **only** a JSON object with the structure below.
     5. Do **not** include any additional text, commentary, or tool calls after the JSON begins.
     6. Your final message must start with `{` and end with `}` – nothing else.
@@ -25,168 +39,292 @@ development_task:
         }
       ]
     }
-    ````
+    ```
     Use the folder structure provided in the architecture.md document.
-    Use the Deepseek MCP Server for generating more efficient code using the chat_completion tool
-    If you have written all files, your final message must be this JSON and nothing else.
+    If you have written all files, your final message must be this JSON.
+
+    Save the final implementation report as `./{project_name}/reports/implementation-report.md`.
   expected_output: "A valid JSON object with the above structure."
   agent: developer
 
-lint_testing_task:
+tsconfig_lint_fix_task:
   description: >
-    Now that the project is ready in `./{project_name}/`, you **must** run a
-    TypeScript type check (`tsc --noEmit`) to ensure there are no compilation errors,
-    inside an isolated sandbox container using the code execution MCP server.
+    Fix TypeScript language errors inside a sandbox. Do NOT handle "Cannot find module" errors.
 
-    **Important:** 
-    - The `copy_project` tool always places the project into `/tmp/{project_name}`
-      inside the container (where `./{project_name}` is the base name of your local source directory).
-    - To create additional files inside the sandbox, use `write_file_sandbox` directly.
-    - If you need to retrieve files from the sandbox (e.g., tsc output), use `copy_file_from_sandbox`.
+    If `./{project_name}/reports/tsconfig-lint-report.md` already exists and there are no unresolved issues, you can skip this task. 
+    Otherwise, run this task to fix all module resolution errors.
 
-    **Recommended workflow:**
+    **Important:** All operations happen inside the sandbox. You will use MCP sandbox tools.
 
-    1. **Initialize a sandbox** with `sandbox_initialize`, specifying `node:lts-slim` as the image:
-       ```json
-       {
-         "name": "sandbox_initialize",
-         "arguments": {
-           "image": "node:lts-slim"
-         }
-       }
-       ```
-       This returns a `container_id`.
-       **Important:** The default working directory of the container is /app, but you should always `cd` into `/tmp/{project_name}` before running any project-related commands, as this is where the project files will be located after copying.
+    **Step‑by‑step workflow with explicit MCP tool calls:**
+    1. **Obtain or create a sandbox container:**
+       - If `./{project_name}/container_id.txt` exists, read its content as the `container_id`.
+       - If it does not exist:
+         - Initialize a new sandbox (e.g., `timbru31/node-alpine-git:latest`) using `sandbox_initialize`.
+         - Copy the project into the sandbox:
+           ```json
+           {
+             "name": "copy_project",
+             "arguments": {
+               "container_id": "<new_container_id>",
+               "local_src_dir": "./{project_name}"
+             }
+           }
+           ```
+           (Ignore the expected `failed to extract tar archive: command exited with code 2` error.)
+         - Verify the copy:
+           ```json
+           {
+             "name": "sandbox_exec",
+             "arguments": {
+               "container_id": "<new_container_id>",
+               "commands": ["ls -la /tmp/{project_name}"]
+             }
+           }
+           ```
+         - Save the `container_id` in `./{project_name}/container_id.txt` on the host.
+       - **All subsequent commands** must be prefixed with `cd /tmp/{project_name} &&` to run inside the project directory.
 
-    2. **Copy the project files** into the sandbox using `copy_project`:
-       ```json
-       {
-         "name": "copy_project",
-         "arguments": {
-           "container_id": "the-container-id",
-           "local_src_dir": "./{project_name}"
-         }
-       }
-       ```
-       After this, the project will be located at `/tmp/{project_name}` inside the container.
-       **Important:** Ignore the `failed to extract tar archive: command exited with code 2` error, as it is expected due to the way files are copied. Feel free to continue with the next steps. Do not attempt to fix this error as it does not impact the availability of the files in the sandbox. If any file is missing, you can create it directly in the sandbox using `write_file_sandbox`. After copying, list the files in `/tmp/{project_name}` using `sandbox_exec` to confirm they are present before proceeding.
-
-    3. **If you need to create a helper script** (e.g., to set up test data), use `write_file_sandbox`:
-       ```json
-       {
-         "name": "write_file_sandbox",
-         "arguments": {
-           "container_id": "the-container-id",
-           "file_name": "setup-tests.js",
-           "file_contents": "const fs = require('fs');\n// ... your setup code ...",
-           "dest_dir": "/tmp/{project_name}"
-         }
-       }
-       ```
-
-    4. **Install dependencies** inside the sandbox. Change to the project directory and run `npm install`:
+    2. **Install dependencies** inside the sandbox:
        ```json
        {
          "name": "sandbox_exec",
          "arguments": {
-           "container_id": "the-container-id",
-           "commands": [
-             "cd /tmp/{project_name} && npm install"
-           ]
+           "container_id": "<container_id>",
+           "commands": ["cd /tmp/{project_name} && npm install"]
          }
        }
        ```
 
-    5. **Run the TypeScript type checker** to ensure no errors. Use the following command:
+    3. **Run TypeScript compiler** to capture errors:
        ```json
        {
          "name": "sandbox_exec",
          "arguments": {
-           "container_id": "the-container-id",
-           "commands": [
-             "cd /tmp/{project_name} && npx tsc --project tsconfig.json --noEmit 2>&1 | tee tsc-output.txt"
-           ]
+           "container_id": "<container_id>",
+           "commands": ["cd /tmp/{project_name} && tsc --noEmit -p ./tsconfig.json 2>&1 | tee /tmp/tsc-output.txt"]
          }
        }
        ```
-       - The command will return the exit code (0 = success, non‑zero = errors found).
-       - Capture both stdout and stderr. The output is also saved to `tsc-output.txt` inside the sandbox.
-       - **Do not attempt to automatically fix errors.** Simply record the result.
-       - Retrieve the output file for reporting:
+       Then retrieve the output:
+       ```json
+       {
+         "name": "copy_file_from_sandbox",
+         "arguments": {
+           "container_id": "<container_id>",
+           "sandbox_file_path": "/tmp/tsc-output.txt",
+           "local_dest_dir": "./{project_name}/reports"
+         }
+       }
+       ```
+
+    4. **Parse errors** – ignore any error that contains `Cannot find module` (TS2307, TS2792, etc.).  
+       For each **language error** (type mismatches, missing imports, syntax errors, etc.):
+       - Identify file, line, and message.
+       - Fix the source code **inside the sandbox** using `write_file_sandbox`:
          ```json
          {
-           "name": "copy_file_from_sandbox",
+           "name": "write_file_sandbox",
            "arguments": {
-             "container_id": "the-container-id",
-             "src_path": "/tmp/{project_name}/tsc-output.txt",
-             "dest_path": "./{project_name}/tsc-output.txt"
+             "container_id": "<container_id>",
+             "file_name": "src/some/file.ts",
+             "file_contents": "// corrected content",
+             "dest_dir": "/tmp/{project_name}"
            }
          }
          ```
-       - If errors are found, note them in the final report. You may still proceed to run the tests, but the final JSON must reflect that type checking failed.
-       - If error "Cannot find module '<module-name>' or its corresponding type declarations" is found, install the module using `npm install <module-name>` or `npm install --save-dev @types/<module-name>` and run the type checker again.
-       - If a modified `package.json` is used to fix module errors, copy the updated `package.json` back to the host for permanent storage.
+       - Re‑run `tsc -b --noEmit` (step 3) after each fix.
+       - Repeat until no language errors remain or max 5 iterations.
 
-    7. **Stop the sandbox** after execution:
+    5. **After all fixes** (or after max iterations), copy back **all modified source files (including `tsconfig.json`)** to the host:
+      Enumerate changed files in the sandbox. Run:
+          cd /tmp/{project_name} &&
+          git status --porcelain=v1 -uall -- . ':(exclude)node_modules' ':(exclude)**/node_modules' \
+            | awk '
+                /^R/ { sub(/.* -> /, ""); print; next }   # renames -> new path
+                { sub(/^... /, ""); print }
+              ' \
+            | awk '!/^node_modules\// && !/\/node_modules\//'   # belt-and-suspenders
+
+      This yields one relative path per line (renames resolved to the new name,
+      paths with spaces preserved, untracked directories expanded).
+
+      For EACH path P from that list:
+        i.   SKIP if P is "" , a directory (test -d), starts with node_modules/ or
+            .git/, or if git check-ignore -q P succeeds (when git is available;
+            otherwise match against the patterns stored in step 0).
+        ii.  Call copy_file_from_sandbox with
+              source      = /tmp/{project_name}/P
+              destination = ./{project_name}/P
+            (create the destination's parent directories first if needed).
+        iii. On failure: append {path, error} to a failures list and CONTINUE
+            the loop — never abort the batch.
+        iv.  Record every successfully-copied path so step 16 can report it in
+            `modified_files[]`.
+
+    6. **Generate a human‑readable report** at `./{project_name}/reports/tsconfig-lint-report.md` describing the fixes.
+
+    **Sample Output JSON:**
+    ```json
+    {
+      "passed": true,
+      "language_errors_fixed": ["error1", "error2"],
+      "remaining_module_errors": ["error3"],
+      "modified_files": ["src/app.service.ts", "tsconfig.json"],
+      "iterations": 2
+    }
+    ```
+    If language errors remain after max iterations, set `passed` to false.
+  expected_output: "JSON as above."
+  agent: tsconfig_fixer
+
+package_lint_fix_task:
+  description: >
+    Fix module resolution errors inside a sandbox. Run **after** language errors are fixed.
+
+    If `./{project_name}/reports/package-lint-report.md` already exists and there are no unresolved issues, you can skip this task. 
+    Otherwise, run this task to fix all module resolution errors.
+
+    **Important:** All operations happen inside the sandbox. You will use MCP sandbox tools.
+
+    **Step‑by‑step workflow with explicit MCP tool calls:**
+
+    1. **Obtain or reuse a sandbox container:**
+       - If `./{project_name}/container_id.txt` exists, read its content as the `container_id`.
+       - If it does not exist:
+         - Initialize a new sandbox (e.g., `timbru31/node-alpine-git:latest`) using `sandbox_initialize`.
+         - Copy the project into the sandbox:
+           ```json
+           {
+             "name": "copy_project",
+             "arguments": {
+               "container_id": "<new_container_id>",
+               "local_src_dir": "./{project_name}"
+             }
+           }
+           ```
+           (Ignore the expected `failed to extract tar archive: command exited with code 2` error.)
+         - Verify the copy:
+           ```json
+           {
+             "name": "sandbox_exec",
+             "arguments": {
+               "container_id": "<new_container_id>",
+               "commands": ["ls -la /tmp/{project_name}"]
+             }
+           }
+           ```
+         - Save the `container_id` in `./{project_name}/container_id.txt` on the host.
+       - **All subsequent commands** must be prefixed with `cd /tmp/{project_name} &&` to run inside the project directory.
+
+    2. **Install dependencies** (if not already done):
        ```json
-       { "name": "sandbox_stop", "arguments": { "container_id": "the-container-id" } }
+       {
+         "name": "sandbox_exec",
+         "arguments": {
+           "container_id": "<container_id>",
+           "commands": ["cd /tmp/{project_name} && npm install"]
+         }
+       }
        ```
 
-    **Important:** 
-    - Always `cd` into `/tmp/{project_name}` before running any project-related commands.
-    - Use `write_file_sandbox` to create files directly inside the sandbox.
-    - Use `copy_file_from_sandbox` to bring files back to the host for permanent storage.
-    - The TypeScript type check **must** be executed as described. Do not add auto‑fixing logic.
+    3. **Run TypeScript compiler** to capture module errors:
+       ```json
+       {
+         "name": "sandbox_exec",
+         "arguments": {
+           "container_id": "<container_id>",
+           "commands": ["cd /tmp/{project_name} && tsc --noEmit -p ./tsconfig.json 2>&1 | tee /tmp/tsc-module-errors.txt"]
+         }
+       }
+       ```
+       Retrieve the output:
+       ```json
+       {
+         "name": "copy_file_from_sandbox",
+         "arguments": {
+           "container_id": "<container_id>",
+           "sandbox_file_path": "/tmp/tsc-module-errors.txt",
+           "local_dest_dir": "./{project_name}/reports"
+         }
+       }
+       ```
 
-    **Provide a detailed report** that includes:
-    - Type checking outcome (exit code and any error messages from `tsc-output.txt`)
-    - **MCP Tool Usage**: List every sandbox tool you called and the purpose.
+    4. **Parse module errors** – look for errors like `Cannot find module 'x'` or `No matching version found for module@version`.
+       For each missing module:
+       - Inside the sandbox, query the npm registry for available versions:
+         ```json
+         {
+           "name": "sandbox_exec",
+           "arguments": {
+             "container_id": "<container_id>",
+             "commands": ["cd /tmp/{project_name} && npm view <module> versions --json"]
+           }
+         }
+         ```
+       - Select a compatible version (latest stable unless conflicts).
+       - Update `package.json` inside the sandbox using `write_file_sandbox` (or use `npm install <module>@<version> --save-exact`).
+       - Run `npm install` again.
+       - If a type definition is missing (`@types/<module>`), add it similarly.
 
-    Save the final test report as `./{project_name}/lint-test-report.md`.
-  expected_output: >
-    A detailed report that includes the TypeScript type check result and test outcomes.  
-    Also output a valid JSON object that matches this exact structure:
+    5. **Re‑run `tsc --noEmit`** after each module installation to verify that the error is resolved.
+
+    6. **Repeat** until no module errors remain or max 5 iterations.
+
+    7. Enumerate changed files in the sandbox. Run:
+          cd /tmp/{project_name} &&
+          git status --porcelain=v1 -uall -- . ':(exclude)node_modules' ':(exclude)**/node_modules' \
+            | awk '
+                /^R/ { sub(/.* -> /, ""); print; next }   # renames -> new path
+                { sub(/^... /, ""); print }
+              ' \
+            | awk '!/^node_modules\// && !/\/node_modules\//'   # belt-and-suspenders
+
+      This yields one relative path per line (renames resolved to the new name,
+      paths with spaces preserved, untracked directories expanded).
+
+      For EACH path P from that list:
+        i.   SKIP if P is "" , a directory (test -d), starts with node_modules/ or
+            .git/, or if git check-ignore -q P succeeds (when git is available;
+            otherwise match against the patterns stored in step 0).
+        ii.  Call copy_file_from_sandbox with
+              source      = /tmp/{project_name}/P
+              destination = ./{project_name}/P
+            (create the destination's parent directories first if needed).
+        iii. On failure: append {path, error} to a failures list and CONTINUE
+            the loop — never abort the batch.
+        iv.  Record every successfully-copied path so step 16 can report it in
+            `modified_files[]`.
+
+    8. **Stop the sandbox** (clean up):
+       ```json
+       {
+         "name": "sandbox_stop",
+         "arguments": {
+           "container_id": "<container_id>"
+         }
+       }
+       ```
+
+    9. **Empty `container_id.txt`** to clean up.
+
+    10. **Generate a human‑readable report** at `./{project_name}/reports/package-lint-report.md`.
+
+    11. Git commit the files using `mcp-server-git`
+
+    **Sample Output JSON:**
     ```json
     {
-      "linting_report": {
-        "passed": false,
-        "exit_code": 2,
-        "command": "npx tsc --project tsconfig.json --noEmit",
-        "errors": [
-          "src/order.service.ts(10,5): error TS2322: Type 'string' is not assignable to type 'number'.",
-          "tests/order.service.spec.ts(25,20): error TS2304: Cannot find name 'describe'."
-        ],
-        "error_summary": "2 errors found."
-      },
+      "passed": true,
+      "modules_resolved": [
+        { "module": "rxjs", "version": "7.8.1", "source": "registry" }
+      ],
+      "modified_files": ["package.json", "package-lock.json"],
+      "iterations": 1
     }
-    If type checking passes, set linting_report.passed to true, exit_code to 0, and errors to an empty array.
+    ```
+    If any module error (only resolvable by updating dependencies) remains, set `passed` to false. Otherwise, set `passed` to true.
 
-    Include the full command executed.
-
-    The test_results object contains all test-related metrics. If tests were not run due to linting failure, explain in the report and set test_results to null or omit it.
-    Make sure the JSON is valid. Do not include any markdown formatting or code fences.
-  agent: lint_tester
-
-lint_fixing_task:
-  description: >
-    Read the linting/compilation errors from (`./{project_name}/tsc-output.txt` and the report from `./{project_name}/lint-test-report.md`) or `unresolved_errors` property of `FixingLintingReport`.
-    For each error, identify the file path, line number, and error message.
-    Then modify the corresponding source file to fix the issue.
-    Use the `file_reader_tool` to read the error file and existing source files,
-    and the `file_writer_tool` to apply fixes.
-    Fixing module related errors may require updating the `package.json` file to install the missing dependencies.
-    After fixing all errors, re-run the TypeScript compiler (if possible) to verify,
-    but at minimum ensure the reported errors are addressed.
-    Finally, output a JSON summary of fixed errors in the `lint-test-report.md` file.
-  expected_output: >
-    A detailed report that includes the TypeScript type check result and test outcomes.  
-    Also output a valid JSON object that matches this exact structure:
-    ```json
-    {
-      "fixed_errors": ["error message 1", "error message 2"],
-      "unresolved_errors": [],
-      "modified_files": ["src/auth/auth.service.ts"]
-    }
-    If no errors were fixed, return empty arrays.
-    The JSON must start with { and end with }.
-  agent: lint_fixer
+    **Important:** Do not stop the sandbox. Document the container id in the report for the next task to use.
+  expected_output: "JSON as above."
+  agent: package_fixer

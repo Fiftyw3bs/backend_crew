@@ -5,18 +5,11 @@ description = "backend_crew using crewAI"
 authors = [{ name = "Your Name", email = "you@example.com" }]
 requires-python = ">=3.10,<3.14"
 dependencies = [
-    "crewai[tools]==1.9.3",
-    "anthropic>=0.40.0",
-    # Floor 1.65+ avoids pip resolving an ancient 1.9.x line that predates current LiteLLM layouts.
-    "litellm>=1.65.0",
-    # LiteLLM logging can import litellm.proxy.proxy_server (cold-storage metadata). Same imports as
-    # `pip install litellm[proxy]` without replacing the whole litellm wheel (avoids pip resolver churn).
-    "backoff>=1.10.0",
-    "fastapi>=0.111.0",
-    "orjson>=3.0.0",
-    "apscheduler>=3.10.0",
-    "PyYAML>=6.0.0",
-    "ollama"
+    "botocore>=1.43.13",
+    "crewai[chromadb,tools]>=1.15.48",
+    "litellm>=1.85.1",
+    "ollama>=0.6.2",
+    "openai>=2.38.0",
 ]
 
 [project.scripts]
@@ -31,3 +24,4 @@ build-backend = "hatchling.build"
 
 [tool.crewai]
 type = "flow"
+project_id = "3a3a0e85-cac5-4240-9cfc-d4cadd494dd5"

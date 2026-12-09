@@ -1,78 +1,331 @@
+
 environment_setup_task:
   description: >
-    Validate and provision third‑party services based on `./{project_name}/architecture.md`.
+    If a human‑readable report is at `./{project_name}/reports/env-setup-report.md`:
+    - Parse it to extract the `container_id` and service setup details.
+    If the report does not exist, set up the sandbox environment for the project in `./{project_name}/`:
+    - Establish connection to a container sandbox environment
+    - Install required third‑party services (Redis, RabbitMQ, PostgreSQL, etc.)
+      based on the architecture document inside the project
+    - Update configuration files (`.env`, etc.) with correct connection strings
+    - Configure third-party services (e.g. db, cache) with settings found in .env or architecture document
+    - Verify accuracy of the environment for later application run and issue fixing tasks 
+      (e.g. Database connection and authentication should work).
 
-    **Steps:**
-    1. Use `FileReadTool` to locate and read the architecture document.
-    2. Extract a list of required services (e.g., Redis, RabbitMQ, PostgreSQL).
-    3. For each service, check availability:
-       - Redis: `redis-cli ping`
-       - RabbitMQ: `rabbitmqctl status`
-       - PostgreSQL: `pg_isready`
-    4. If a service is missing:
-       - In the sandbox (Debian/Ubuntu‑based), install using `apt-get update && apt-get install -y <package>`.
-       - If the service requires a daemon, start it (e.g., `redis-server --daemonize yes`).
-    5. Update configuration files (e.g., `.env`, `ormconfig.json`) with correct connection strings.
-    6. Output a JSON summary:
+    **Important:** 
+    - All operations happen inside the sandbox.
+    - You **must** return the `container_id` in the JSON output so that later tasks
+      (application_run_task, issue_fixing_task) can reuse the same container.
+    - Do not stop the sandbox at the end of this task.
 
+    **Step‑by‑step workflow:**
+
+    1. If `./{project_name}/container_id.txt` exists, read the container id and use it to run commands inside the existing sandbox. 
+       If it does not exist, initialize a new sandbox (timbru31/node-alpine-git:latest), copy project to `/tmp/{project_name}`, and save the container id in `./{project_name}/container_id.txt`.
+       Ignore the expected `failed to extract tar archive: command exited with code 2` error during copying.
+       Verify with: `sandbox_exec ls -la /tmp/{project_name}`.
+       All commands should be preceded by `cd /tmp/{project_name} &&` to ensure they run in the project context.
+
+    2. **Copy the project files** into the sandbox:
+       ```json
+       {
+         "name": "copy_project",
+         "arguments": {
+           "container_id": "<container_id>",
+           "local_src_dir": "./{project_name}"
+         }
+       }
+       ```
+       Ignore the expected `failed to extract tar archive: command exited with code 2` error.
+       Verify with: `sandbox_exec ls -la /tmp/{project_name}`
+
+    3. **Read the architecture document** (inside the sandbox) to determine required services:
+       ```json
+       {
+         "name": "sandbox_exec",
+         "arguments": {
+           "container_id": "<container_id>",
+           "commands": ["cat /tmp/{project_name}/reports/architecture.md"]
+         }
+       }
+       ```
+       Parse the output to find required services (Redis, RabbitMQ, PostgreSQL, etc.).
+
+    4. **For each required service**, check availability and install if missing:
+       - Update package list: `apt-get update`
+       - Install: `apt-get install -y redis-server rabbitmq-server postgresql`
+       - Start services (daemonized):
+         ```json
+         {
+           "name": "sandbox_exec",
+           "arguments": {
+             "container_id": "<container_id>",
+             "commands": [
+               "redis-server --daemonize yes",
+               "rabbitmq-server -detached",
+               "service postgresql start"
+             ]
+           }
+         }
+         ```
+
+    5. **Update configuration files** if needed:
+       - Use `write_file_sandbox` to create/modify `.env`, `ormconfig.json`, etc.
+       - Example:
+         ```json
+         {
+           "name": "write_file_sandbox",
+           "arguments": {
+             "container_id": "<container_id>",
+             "file_name": ".env",
+             "file_contents": "REDIS_HOST=localhost\nREDIS_PORT=6379\nRABBITMQ_URL=amqp://localhost",
+             "dest_dir": "/tmp/{project_name}"
+           }
+         }
+         ```
+
+    6. **Verify services are running**:
+       - Redis: `sandbox_exec redis-cli ping` → expect `PONG`
+       - RabbitMQ: `sandbox_exec rabbitmqctl status` → expect running info
+       - PostgreSQL: `sandbox_exec pg_isready` → expect accepting connections
+
+    7. **Output a JSON report** that includes:
+       - `container_id`: the ID of the sandbox (required for later tasks)
+       - `services_checked`: list of all services considered
+       - `services_installed`: list of services that were installed
+       - `services_already_present`: list of services already present
+       - `config_updates`: list of configuration files modified
+       - `success`: boolean indicating overall success
+      
+    8. Empty the file `container_id.txt` to clean up.
+
+    **Important:** 
+    - Do **not** call `sandbox_stop` – the container must stay alive for subsequent tasks.
+    - Use `write_file_sandbox` for any file creation/modification inside the sandbox.
+    - Use `copy_file_from_sandbox` if you need to retrieve any file back to the host.
+
+    **MCP Tool Usage:** List every sandbox tool you called and the purpose.
+
+    **Final answer must be valid JSON only**, no extra words, no markdown, no explanations.
+    Example:
     ```json
     {
-      "services_checked": ["redis", "rabbitmq"],
-      "services_installed": ["redis"],
+      "container_id": "abc123def456",
+      "services_checked": ["redis", "rabbitmq", "postgresql"],
+      "services_installed": ["redis", "postgresql"],
       "services_already_present": ["rabbitmq"],
-      "config_updates": [".env", "config/rabbitmq.ts"],
+      "config_updates": [".env", "src/config/rabbitmq.ts"],
       "success": true
     }
     ```
-  expected_output: "JSON object with service validation results."
+
+    Save a human‑readable report as `./{project_name}/reports/env-setup-report.md`.
+  expected_output: >
+    A JSON object with the container_id and service setup details.
   agent: env_setup_agent
+
 
 application_run_task:
   description: >
-    Build and start the NestJS application inside the sandbox.
-    Working directory: `/tmp/{project_name}`.
+    Using the **existing sandbox container** (whose `container_id` was returned by `environment_setup_task` or 
+    can also be found in `./{project_name}/reports/env-setup-report.md`),
+    build and start the NestJS application located at `/tmp/{project_name}` inside that container.
 
-    **Workflow:**
-    1. Install dependencies: `npm install` (if not already done).
-    2. Build the app: `npm run build` (or `nest build`).
-    3. Start the app in background: `node dist/main.js > app.log 2>&1 &`
-    4. Wait up to 10 seconds for startup, then check `app.log` for errors.
-    5. Verify that the app listens on the expected port (default 3000) using `curl` or `netstat`.
-    6. If any error appears (e.g., `Error: Cannot find module`, `ECONNREFUSED`), capture it.
-    7. Produce a JSON report:
+    **Important:** 
+    - Do **not** call `sandbox_initialize` – reuse the container from the previous task.
+    - Read the `container_id` from the output of `environment_setup_task` (available in the context).
+    - All commands are executed inside the same container.
+    - **Build failure is a hard stop** – if the build fails, the application MUST NOT be started, and the task must return failure status.
 
+    **Step‑by‑step workflow (all inside the existing sandbox):**
+
+    1. **Always copy** the project files into the container:
+       ```json
+       {
+         "name": "copy_project",
+         "arguments": {
+           "container_id": "<container_id>",
+           "src_dir": "./{project_name}",
+           "dest_dir": "/tmp/{project_name}"
+         }
+       }
+       ```
+       Ignore the expected `failed to extract tar archive: command exited with code 2` error.
+       Verify with: `sandbox_exec ls -la /tmp/{project_name}`
+
+    2. **Install dependencies** (if not already done):
+       ```json
+       {
+         "name": "sandbox_exec",
+         "arguments": {
+           "container_id": "<container_id>",
+           "commands": ["cd /tmp/{project_name} && npm install"]
+         }
+       }
+       ```
+
+    3. **Build the application** – capture exit code and stderr:
+       ```json
+       {
+         "name": "sandbox_exec",
+         "arguments": {
+           "container_id": "<container_id>",
+           "commands": [
+              "cd /tmp/{project_name} && npm run build > build.log 2>&1 ; echo $? > build_exit_code.txt"
+           ]
+         }
+       }
+       ```
+       Then retrieve the exit code and log:
+       ```json
+       {
+         "name": "sandbox_exec",
+         "arguments": {
+           "container_id": "<container_id>",
+           "commands": [
+              "cat /tmp/{project_name}/build_exit_code.txt",
+              "cat /tmp/{project_name}/build.log"
+           ]
+         }
+       }
+       ```
+       **If the build exit code is non-zero (build failed):**
+       - Set `build_passed = false` and populate `build_errors` with the content of `build.log`.
+       - **Do NOT execute steps 4 or 5** (start application, check port).
+       - Proceed directly to step 6 to copy logs (for diagnostics) and then step 7.
+       - Return output with `started_successfully = false`, `port_listening = false`, and the recorded errors.
+
+    4. **Start the application in background** (only if build passed):
+       ```json
+       {
+         "name": "sandbox_exec",
+         "arguments": {
+           "container_id": "<container_id>",
+           "commands": [
+             "cd /tmp/{project_name} && node dist/main.js > app.log 2>&1 &",
+             "sleep 10",
+             "cat /tmp/{project_name}/app.log"
+           ]
+         }
+       }
+       ```
+       If the application fails to start (e.g., no output, process dies), set `started_successfully = false` and record the error log.
+
+    5. **Check if the app is listening on the expected port** (only if build passed and app started):
+       ```json
+       {
+         "name": "sandbox_exec",
+         "arguments": {
+           "container_id": "<container_id>",
+           "commands": ["netstat -tulpn | grep :3000 || echo 'Port not listening'"]
+         }
+       }
+       ```
+
+    6. **Copy the log file(s) back to the host** for reporting:
+       - If build failed: copy `build.log` as `./{project_name}/build.log`
+       - If build succeeded: copy `app.log` as `./{project_name}/app.log`
+       ```json
+       {
+         "name": "copy_file_from_sandbox",
+         "arguments": {
+           "container_id": "<container_id>",
+           "src_path": "/tmp/{project_name}/app.log",
+           "dest_path": "./{project_name}/app.log"
+         }
+       }
+       ```
+
+    7. **Do not stop the container** – it will be reused by later tasks or stopped after final verification.
+
+    **Output JSON** (must include the fields below):
     ```json
     {
-      "started_successfully": false,
-      "error_log": "Error: connect ECONNREFUSED 127.0.0.1:6379",
-      "port_listening": false,
-      "exit_code": 1
+      "build_passed": true,
+      "build_errors": null,
+      "started_successfully": true,
+      "error_log": "",
+      "port_listening": true,
+      "exit_code": 0
     }
     ```
-  expected_output: "JSON object with application startup status and error logs."
+    - If build fails: `build_passed: false`, `build_errors: "error message"`, `started_successfully: false`, `port_listening: false`, `exit_code: 1`
+    - If app fails to start: `started_successfully: false`, `error_log: "..."`, `port_listening: false`
+    - If port not listening: `port_listening: false`
+
+    **MCP Tool Usage:** List every sandbox tool you called and the purpose.
+
+    Save a human‑readable report as `./{project_name}/reports/app-run-report.md`.
+  expected_output: "JSON object with build and startup status."
   agent: app_runner_agent
 
 issue_fixing_task:
   description: >
-    Fix any failures reported by `environment_setup_task` or `application_run_task`.
+    Check the linting fixing report at `./{project_name}/reports/issue-fixing-report.md`.
+    If the file exists and contains errors:
+    - Read the errors, compare it with `./{project_name}/reports/app-run-report.md` and attempt to fix 
+      the unresolved errors.
+    Otherwise:
+    - Fix issues reported in `./{project_name}/reports/app-run-report.md` (or the JSON from `application_run_task`).
+    - **Use local tools for code/config fixes, and the sandbox for service‑related fixes (using `container_id` returned
+    by `environment_setup_task` or can also be found in `./{project_name}/reports/env-setup-report.md`).**
 
-    **Process:**
-    1. Read the output of the two previous tasks.
-    2. For each failure:
-       - Missing service → install/start it (already done in env setup, but fix if still missing).
-       - Missing environment variable → update `.env` file.
-       - Module not found → install missing npm package or fix import paths.
-       - Connection refused → adjust host/port in configuration.
-    3. Apply minimal, safe changes.
-    4. Re‑run the `application_run_task` to verify the fix.
-    5. Output a JSON summary:
+    **Available context:**
+    - The `container_id` from `environment_setup_task` (available in task context).
+    - The project is at `/tmp/{project_name}` inside the container and at `./{project_name}` locally.
+
+    **Step‑by‑step process:**
+
+    1. **Read the failure report** using `FileReadTool`:
+       - `./{project_name}/reports/app-run-report.md` or `./{project_name}/reports/app-run-report.json`
+
+    2. **Analyse each reported error** and classify:
+       - **Service errors** (e.g., `ECONNREFUSED 127.0.0.1:6379`, `rabbitmq not reachable`)
+         → Fix inside the sandbox using MCP tools.
+       - **Code/Config errors** (e.g., missing env var, TypeScript error, wrong import)
+         → Fix locally using `FileWriterTool`.
+
+    3. **Fix service issues inside the sandbox** (reuse existing container):
+       - Use `sandbox_exec` with the `container_id` to:
+         - Install missing packages: `apt-get update && apt-get install -y redis-server`
+         - Start services: `redis-server --daemonize yes`, `rabbitmq-server -detached`
+         - Update configuration files inside the container: `write_file_sandbox` (e.g., `/tmp/{project_name}/.env`)
+       - Verify the fix: e.g., `sandbox_exec redis-cli ping`
+
+    4. **Fix code/config issues locally**:
+       - Use `FileWriterTool` to modify files in `./{project_name}/`:
+         - `.env` – add missing variables
+         - `src/**/*.ts` – fix TypeScript errors
+         - `package.json` – add missing dependencies
+       - **Note:** Changes to `package.json` or `.env` must be reapplied inside the sandbox later. For simplicity, 
+          also update the sandbox copy using `write_file_sandbox` or `copy_project` again (optional).
+
+    5. **After all fixes** (reuse the existing container):
+       - Copy project files again to ensure sandbox has the latest code/config: `copy_project` with `container_id`.
+       - Build and run the application in the sandbox
+       - Create a second build log and app log (e.g., `build_after_fixes.log`, `app_after_fixes.log`) and copy them to the local directory.
+    
+    6. **Output a JSON summary**:
 
     ```json
     {
-      "fixed_errors": ["Redis connection refused → fixed by starting redis-server"],
+      "fixed_errors": [
+        "Redis not running → started redis-server in sandbox",
+        "Missing REDIS_HOST in .env → added locally and in sandbox"
+      ],
       "unresolved_errors": [],
-      "modified_files": [".env", "src/config/redis.config.ts"]
+      "modified_files": [".env", "src/config/redis.config.ts"],
+      "sandbox_commands_executed": ["redis-server --daemonize yes", "apt-get install -y redis-server"]
     }
     ```
-  expected_output: "JSON object with fixed/unresolved errors and modified files."
+
+    **Important rules:**
+    - Do **not** stop the sandbox container.
+    - If a service cannot be fixed (e.g., requires systemd), leave it in `unresolved_errors`.
+    - Prefer minimal changes.
+    - Do not comment out/remove code to fix errors, but rather apply proper fixes (e.g., correct types, add missing imports, install missing modules, etc.).
+    - After fixing, do **not** re-run the application – that will be done by `final_verification_task`.
+
+    Save a human‑readable report as `./{project_name}/reports/issue-fixing-report.md`.
+  expected_output: "JSON object with fixed/unresolved errors, modified files, and sandbox commands executed."
   agent: issue_fixer_agent

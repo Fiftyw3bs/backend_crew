@@ -1,0 +1,62 @@
+
+create_tickets_task:
+  description: >
+    Read the approved PRD at `./{project_name}/reports/requirements.md` and the
+    architecture at `./{project_name}/reports/architecture.md`, then create
+    the corresponding work packages in OpenProject.
+
+    Requirements:
+    {requirements}
+
+    **Process:**
+    1. Call `get_project` with project slug `{openproject_project_slug}` to
+       confirm the project exists and capture its numeric `id`. If the project
+       doesn't exist, call `create_project` to create it.
+    2. Call `list_types` and `list_statuses` for the resolved project. Map the
+       architecture's "Task"/"Bug"/"Feature" language to the project's actual
+       type names. Do not assume IDs.
+    3. For each ticket you intend to create, call `list_work_packages` with a
+       `subject` filter matching the proposed subject. If a ticket with the
+       same subject already exists, **skip it** and report it as
+       `skipped_existing` rather than creating a duplicate.
+    4. Call `create_work_package` for each remaining ticket with **only** the
+       fields listed below. Do not invent additional fields — `notes`,
+       `comment`, `labels`, and similar keys are not in the schema and will be
+       rejected with `extra_forbidden`.
+       - `subject`: one line, imperative mood, under 80 characters
+       - `description`: a short context paragraph followed by a markdown
+         `- [ ]` acceptance-criteria checklist
+       - `type`: the resolved type id or name
+       - `priority`: only set if the requirement implies urgency
+       - `parent_id`: set only if the ticket is a subtask of another ticket
+         created in this same run
+    5. After all calls, output **only** a JSON object with this exact shape:
+
+    ```json
+    {
+      "created": [
+        {"id": 1234, "subject": "Add OrderCreated event to order-service", "type": "Task"}
+      ],
+      "skipped_existing": [
+        {"id": 4821, "subject": "Checkout fails on expired coupon codes"}
+      ],
+      "failed": [
+        {"subject": "...", "error": "..."}
+      ]
+    }
+    ```
+
+    Do not include any prose before or after the JSON. Every ticket must be
+    traceable to a line in the architecture or the requirements — do not invent
+    work.
+
+    **Every ticket's description must begin with a traceability line:**
+    ```
+    Implements: REQ-003, REQ-007
+    ```
+    If you cannot map a ticket to at least one `req_id`, do not create it —
+    put it in `failed` with `"error": "no traceable requirement"`.
+    
+  expected_output: >
+    A valid JSON object with `created`, `skipped_existing`, and `failed` arrays.
+  agent: engineering_manager

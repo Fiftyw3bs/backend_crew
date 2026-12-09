@@ -1,92 +1,179 @@
+test_strategy_task:
+  description: >
+    Analyze the NestJS project at `./{project_name}/` and produce a comprehensive
+    test strategy document at `./{project_name}/reports/test-strategy.md`.
+
+    **Process:**
+    0. **Read `.gitignore`** at `./{project_name}/.gitignore`. Store all patterns.
+       Also always ignore: `node_modules/`, `dist/`, `build/`, `.git/`, `coverage/`, `*.log`.
+    1. Use `DirectoryReadTool` to scan `src/` and understand the module hierarchy.
+       Skip any file or folder that matches a `.gitignore` pattern or the always-ignore list.
+    2. Read `package.json` to identify testing dependencies (jest, supertest, etc.).
+    3. For each significant module, determine:
+       - **test_type**: `unit`, `integration`, or `both`
+       - **priority**: `critical`, `high`, `medium`, `low` (based on business logic density)
+       - **mocking_strategy**: what to mock (repositories, HTTP services, queues, etc.)
+       - **edge_cases**: specific scenarios to cover (null inputs, race conditions, auth failures, etc.)
+       - **fixtures_needed**: shared test data or setup required
+    4. Identify cross-cutting concerns (guards, interceptors, pipes, filters) and specify
+       how they should be tested (isolated unit tests vs. integration via controllers).
+    5. Recommend shared utilities under `test/utils/` or `test/helpers/` if needed.
+    6. Write the strategy as a Markdown file with the following structure:
+
+    ```markdown
+    # Test Strategy for {project_name}
+
+    ## Project Overview
+    - **Framework**: NestJS
+    - **Test Runner**: Jest
+    - **Modules Count**: 5
+
+    ## Shared Infrastructure
+    - `test/utils/create-testing-module.ts` – shared Test.createTestingModule factory
+    - `test/mocks/repository.mock.ts` – generic repository mock
+    - `test/fixtures/users.fixtures.ts` – reusable user test data
+
+    ## Module Strategies
+
+    ### user (Priority: critical)
+
+    #### src/user/user.service.ts → test/user/user.service.spec.ts
+    - **Test Type**: unit
+    - **Mock Dependencies**: `UserRepository`, `ConfigService`
+    - **Edge Cases**:
+      - user not found throws `NotFoundException`
+      - duplicate email throws `ConflictException`
+      - password hashing before save
+
+    #### src/user/user.controller.ts → test/user/user.controller.spec.ts
+    - **Test Type**: unit
+    - **Mock Dependencies**: `UserService`
+    - **Edge Cases**:
+      - invalid DTO triggers `ValidationPipe`
+      - unauthorized access returns 401
+
+    ## Integration Tests
+    - **Recommended**: true
+    - **Entry Point**: `test/app.e2e-spec.ts`
+    - **Coverage Targets**: lines ≥ 80%, branches ≥ 70%, functions ≥ 80%
+    ```
+
+    7. Ensure the strategy is concrete enough that the test_generator can follow it
+       without making further architectural decisions.
+    8. Save the final document to `./{project_name}/reports/test-strategy.md`.
+  expected_output: "A comprehensive Markdown test strategy saved to `./{project_name}/reports/test-strategy.md`."
+  agent: test_strategist
+
 test_generation_task:
   description: >
     Generate unit and integration tests for the NestJS backend in `./{project_name}/`,
     placing all test files inside `./{project_name}/test/`.
 
     **Process:**
-    1. Use `DirectoryReadTool` to scan all `.ts` files under `src/` (excluding `*.spec.ts`).
-    2. First determine a list of files that require tests (e.g., controllers, services, guards, interceptors).
-    3. Exclude testing .module.ts and main.ts files as they typically contain no logic.
+    1. **MANDATORY FIRST STEP:** Read `./{project_name}/reports/test-strategy.md` produced by
+      the test_strategist. You MUST follow the strategy exactly.
+    2. Use `DirectoryReadTool` to scan all `.ts` files under `src/` (excluding `*.spec.ts`).
+      Skip any file or folder that matches a `.gitignore` pattern or the always-ignore list.
+    3. Cross-reference discovered files with the strategy. Only generate tests for files
+      listed in the strategy. If a file is not in the strategy, skip it.
     4. For each source file, map it to a corresponding test file under `test/` preserving sub‑paths:
-       - Example: `src/user/user.service.ts` → `test/user/user.service.spec.ts`
-       - Example: `src/auth/guards/jwt.guard.ts` → `test/auth/guards/jwt.guard.spec.ts`
-    5. Follow NestJS testing conventions: `Test.createTestingModule`, mock providers, use `jest`.
-    6. If a test file already exists under `test/`, **do not** overwrite it – skip generation for that file.
-    7. Use `FileWriterTool` to write new test files, automatically creating any missing sub‑directories inside `test/`.
-    8. Ensure generated tests cover edge cases and have meaningful assertions, not just basic coverage.
-    9. After writing all tests, output a JSON summary:
-
-    ```json
-    {
-      "generated_tests": [
-        { "source_file": "src/user/user.service.ts", "test_file": "test/user/user.service.spec.ts" }
-      ],
-      "skipped_existing": ["test/auth/auth.controller.spec.ts"]
-    }
-    ```
-  expected_output: "A JSON object with generated_tests and skipped_existing arrays."
+      - Example: `src/user/user.service.ts` → `test/user/user.service.spec.ts`
+      - Example: `src/auth/guards/jwt.guard.ts` → `test/auth/guards/jwt.guard.spec.ts`
+    5. Follow the mocking_strategy and edge_cases specified in the strategy.
+    6. Follow NestJS testing conventions: `Test.createTestingModule`, mock providers, use `jest`.
+    7. If a test file already exists under `test/`, **do not** overwrite it – skip generation for that file.
+    8. Use `FileWriterTool` to write new test files, automatically creating any missing sub‑directories inside `test/`.
+    9. Ensure generated tests cover the edge_cases listed in the strategy with meaningful assertions.
+    10. Ensure package.json is updated with the necessary test dependencies
+    11. After writing all tests, create a report of the modules, for which test files have been generated:
+    12. Save the final document to `./{project_name}/reports/test-generation-report.md`.
+  expected_output: "A comprehensive Markdown of test files generated saved to `./{project_name}/reports/test-generation-report.md`."
   agent: test_generator
 
-test_execution_task:
-  description: >
-    Execute Jest tests inside a sandbox container using the MCP sandbox server.
-    Tests are located in the `./{project_name}/test/` folder.
 
-    **Workflow (sandbox):**
-    1. Initialize a container: `node:lts-slim`.
-    2. Copy the project into `/tmp/{project_name}` using `copy_project`.
-    3. Install dependencies: `cd /tmp/{project_name} && npm install`.
-    4. Ensure Jest is configured – if no `jest.config.js` exists, create one with:
-       ```js
+test_execution_and_fixing_task:
+  description: >
+    Execute Jest tests inside a sandbox container using the MCP sandbox server,
+    fix failing tests, and re-run until all tests pass or no further fixes are
+    possible. Tests live in `./{project_name}/test/`.
+
+    **Pre-workflow:**
+    0. Read `./{project_name}/.gitignore`; store its patterns.
+
+    **Execution (sandbox):**
+    1. Initialize container `timbru31/node-alpine-git:latest`.
+    2. `copy_project` into `/tmp/{project_name}`. If the tool reports
+       `failed to extract tar archive: command exited with code 2`, treat it
+       as **non-fatal** and continue — this is expected for this project.
+    2a. git config --global --add safe.directory /tmp/sample-project
+    3. `cd /tmp/{project_name} && npm install`.
+    4. If `/tmp/{project_name}/jest.config.js` is absent, write:
        module.exports = {
          preset: 'ts-jest',
          testEnvironment: 'node',
          roots: ['<rootDir>/test'],
-         testRegex: '.*\\.spec\\.ts$',
-         moduleNameMapper: {
-           '^src/(.*)$': '<rootDir>/src/$1'  // if source imports use `src/` aliases
-         }
+         testRegex: '\\.spec\\.ts$',          // NOT '.*\.spec\.ts$'
+         moduleNameMapper: { '^src/(.*)$': '<rootDir>/src/$1' }
        };
-       ```
-    5. Run tests with coverage: `npm test -- --json --outputFile=test-results.json --coverage`.
-    6. Capture exit code and retrieve `test-results.json` and coverage report to `./{project_name}/`.
-    7. Stop the container.
+    5. Run: `cd /tmp/{project_name} && npm test -- --json --outputFile=test-results.json --coverage`
+       Record exit code.
+    6. `copy_file` `test-results.json` and the coverage report to
+       `./{project_name}/reports/`.
 
-    **Output:** Produce a JSON report (via `output_json`) with:
-    - `passed`: boolean
-    - `num_total_tests`, `num_passed`, `num_failed`
-    - `failures`: array of objects with `title`, `message`, `stack`, `file` (paths relative to project root)
-    - `coverage`: object with line, branch, function coverage percentages
-    - `command_executed`: the exact test command
-    - `exit_code`
+    **Fixing loop (max 5 iterations):**
+    7.  Read `test-results.json`.
+    8.  All green → go to Teardown.
+    9.  For each failure classify the cause:
+        a. **Test bug** (wrong assertion, missing mock, stale snapshot)
+           → edit the corresponding `test/**/*.spec.ts` in the sandbox.
+        b. **Source bug** (the failing spec clearly exercises a real defect
+           in `src/**`) → edit the minimal source file in `src/**`.
+        Do not read files matched by `.gitignore` or the always-ignore list.
+    10. Apply the minimal change.
+    11. **Enumerate modifications** inside the sandbox:
+        `git -C /tmp/{project_name} status --porcelain`
+        (fall back to `diff -rq /tmp/{project_name} ./{project_name}` if the
+        project is not a git repo).
+    12. **Copy each modified file back** with `copy_file`, preserving its
+        relative path under `./{project_name}/`. Do this even if the run
+        is not yet green — partial fixes must be preserved.
+    13. Re-run step 5 and repeat 7–13.
 
-    Save a human-readable report as `./{project_name}/test-report.md`.
-  expected_output: "A valid JSON object with test results and coverage."
+    **Teardown:**
+    14. Write `./{project_name}/reports/test-report.md` (human-readable
+        summary) and copy it back.
+    15. Enumerate changed files in the sandbox. Run:
+          cd /tmp/{project_name} &&
+          git status --porcelain=v1 -uall -- . ':(exclude)node_modules' ':(exclude)**/node_modules' \
+            | awk '
+                /^R/ { sub(/.* -> /, ""); print; next }   # renames -> new path
+                { sub(/^... /, ""); print }
+              ' \
+            | awk '!/^node_modules\// && !/\/node_modules\//'   # belt-and-suspenders
+
+      This yields one relative path per line (renames resolved to the new name,
+      paths with spaces preserved, untracked directories expanded).
+
+      For EACH path P from that list:
+        i.   SKIP if P is "" , a directory (test -d), starts with node_modules/ or
+            .git/, or if git check-ignore -q P succeeds (when git is available;
+            otherwise match against the patterns stored in step 0).
+        ii.  Call copy_file_from_sandbox with
+              source      = /tmp/{project_name}/P
+              destination = ./{project_name}/P
+            (create the destination's parent directories first if needed).
+        iii. On failure: append {path, error} to a failures list and CONTINUE
+            the loop — never abort the batch.
+        iv.  Record every successfully-copied path so step 16 can report it in
+            `modified_files[]`.
+    16. Stop the container.
+
+    **Output:** call `output_json` with the keys listed in
+    `expected_output`.
+  expected_output: >
+    A valid JSON object containing `passed`, `num_total_tests`,
+    `num_passed`, `num_failed`, `failures[]`, `coverage`,
+    `command_executed`, `exit_code`, `fixed_errors[]`,
+    `unresolved_errors[]`, and `modified_files[]` (all paths relative to
+    the project root).
   agent: test_runner
-
-test_fixing_task:
-  description: >
-    Fix failing tests based on the output of `test_execution_task`, `./{project_name}/test-report.md` or `./{project_name}/test-results.json`.
-    All test files reside in `./{project_name}/test/`.
-
-    **Process:**
-    1. Read the test execution report (JSON from previous task).
-    2. For each failure, determine if the bug is in:
-       - the **test code** (wrong assertions, missing mocks) → modify the corresponding `*.spec.ts` file inside `test/`
-       - the **source code** (actual implementation bug) → modify `src/**/*.ts`
-    3. Apply minimal changes to fix the failure.
-    4. After all fixes, re-run tests (via the same sandbox workflow) to confirm.
-    5. Output a JSON summary:
-
-    ```json
-    {
-      "fixed_errors": ["error message 1", "error message 2"],
-      "unresolved_errors": [],
-      "modified_files": [
-        "src/user/user.service.ts",
-        "test/user/user.service.spec.ts"
-      ]
-    }
-    ```
-  expected_output: "A JSON object with fixed/unresolved errors and modified files."
-  agent: test_fixer
