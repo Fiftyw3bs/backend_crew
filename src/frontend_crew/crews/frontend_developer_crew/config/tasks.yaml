@@ -1,0 +1,856 @@
+
+development_task:
+  description: >
+    Using the UX handoff package in `./{project_name}/ux/` and the backend
+    architecture in `./{project_name}/reports/architecture.md`, implement
+    the React frontend.
+
+    Implement the following work packages in OpenProject:
+
+    {tickets}
+
+    **Source-of-truth contract.**
+    - `ux/99-handoff-index.md` — developer entry point and navigation
+      table. Read FIRST. It tells you which files to open for each work
+      unit.
+    - `ux/02-screen-inventory.md` — authoritative list of screens and
+      routes. Every route you generate must appear here.
+    - `ux/07-screens/*.md` — per-screen wireframes, data-binding tables
+      (UI field → endpoint/event → response shape, with loading, empty,
+      error, partial-failure states), interaction and motion specs,
+      platform deviations, accessibility annotations.
+    - `ux/05-components/*.md` — component contracts: variants, sizes
+      (44px mobile touch floor), all interaction states (rest, hover,
+      active/press, focus-visible, disabled, loading, error), explicit
+      token allowlist, example implementation, accessibility notes.
+    - `ux/04-design-tokens.json` — FROZEN. The only token source. Never
+      read token values from `architecture.md`. Never invent values.
+    - `ux/03-api-screen-map.md` — screen → endpoint/event bindings and
+      ARCHITECTURE GAP flags. Do not invent endpoints.
+    - `ux/06a-breakpoints.md` — responsive breakpoints and layout behavior
+      per breakpoint and per platform.
+    - `ux/08-accessibility.md` — WCAG 2.2 AA blocking fixes. Treat as
+      acceptance criteria.
+    - `reports/architecture.md` — backend context ONLY: framework choice,
+      module boundaries, API client conventions, event contracts, env var
+      names.
+
+    If `./{project_name}/ux/` does not exist (UX crew not run), fall back
+    to `reports/architecture.md` for all UI decisions and record
+    `ux_handoff_present: false` in the final JSON. Do NOT silently invent
+    UX.
+
+    **Process:**
+
+    1. **Detect project layout FIRST.** The project may be a single React
+       app or a monorepo (npm/pnpm/yarn/bun workspaces, Nx, Turborepo,
+       Lerna, TypeScript project references). Do NOT assume `src/` lives
+       at the project root. Inspect `./{project_name}/`:
+
+       **Package manager** (lockfile at project root):
+       - `package-lock.json` → `npm`
+       - `pnpm-lock.yaml` → `pnpm`
+       - `yarn.lock` → `yarn`
+       - `bun.lockb` or `bun.lock` → `bun`
+       - No lockfile → `npm`, record in `open_questions[]`
+
+       **Workspace layout** (first match wins):
+       - `pnpm-workspace.yaml` → `pnpm-workspaces`
+       - `turbo.json` → `turbo`
+       - `nx.json` → `nx`
+       - `lerna.json` → `lerna`
+       - root `package.json#workspaces` → `workspaces`
+       - root `tsconfig.json#references` → `project-references`
+       - otherwise → `single`
+
+       **Locate the React app package:**
+       - `single` → the root `package.json` IS the app package
+         (`app_package = "."`).
+       - monorepo → scan `apps/*/package.json`, `packages/*/package.json`,
+         and any globs from `workspaces` for a package declaring `react`
+         plus a framework (`react-router-dom`, `next`, `@remix-run/react`,
+         `astro`) or a framework root file (`src/App.tsx`, `app/layout.tsx`,
+         `src/main.tsx`, `pages/_app.tsx`, `remix.config.*`,
+         `astro.config.*`).
+       - Multiple candidates → pick the one with the most route/page files;
+         record the others in `open_questions[]` with
+         `{"kind":"multiple_react_apps","detail":"Candidates: ..., chose <app>"}`.
+       - Zero candidates → record
+         `{"kind":"no_react_app_detected","detail":"..."}` in
+         `open_questions[]`. If the root `package.json` declares `react`,
+         fall back to `app_package = "."`; otherwise stop and surface the
+         gap.
+
+       Record: `package_manager`, `workspace_layout`, `app_package`
+       (relative path from project root; `"."` for single).
+
+    2. **Read every assigned work package.** For each ticket in `{tickets}`,
+       call `get_work_package` with its `id` to read the full description
+       and acceptance criteria. Each ticket names its screen — look for a
+       line `Screen: <name> (ux/07-screens/<file>.md)` in the description.
+       If no screen is named, record `{"kind":"ticket_missing_screen_id",
+       "detail":"<ticket id>"}` in `open_questions[]` and look the screen
+       up in `ux/99-handoff-index.md` by matching the ticket's summary
+       against the screen inventory. Never guess by inventing a screen
+       that is not in `02-screen-inventory.md`.
+
+    3. **Orientation read — once, at the start.** Read ONLY these five
+       inputs, in this order:
+       - `ux/99-handoff-index.md` — the navigation table. Read this first;
+         it tells you which files to open for each work unit.
+       - `ux/02-screen-inventory.md` — the authoritative screen + route
+         table.
+       - `ux/04-design-tokens.json` — FROZEN. The only token source.
+       - `ux/08-accessibility.md` — ONLY the blocking-fixes section. Treat
+         each blocking fix as an acceptance criterion.
+       - `reports/architecture.md` — read the HEADINGS/TOC first; only
+         fetch a section in full when a work unit references it.
+
+       Do NOT read `ux/07-screens/*` or `ux/05-components/*` during
+       orientation. You will read them per work unit below.
+
+    4. **Shared infrastructure — once, before the ticket loop.** The
+       screen inventory may reveal shared layouts (`AppShell`, navigation,
+       providers) that every screen needs. Generate them ONCE, before
+       iterating tickets, reading only the component briefs the index
+       lists for those shared layouts (typically `app-shell.md`,
+       `button.md` if used in nav, `logo.md`, etc.). Commit the shared
+       infrastructure before starting the ticket loop. Never regenerate a
+       shared layout per screen.
+
+    5. **Per-ticket scoped read.** For each ticket:
+       a. Identify the screen from the ticket (step 2). Look up the
+          screen in `ux/99-handoff-index.md#screen-index` to get the list
+          of files it needs.
+       b. Read ONLY:
+          - `ux/07-screens/<screen>.md` — the spec for this screen
+          - each `ux/05-components/<group>.md` listed in the index's
+            `components` column for this screen
+          - the API-map rows in `ux/03-api-screen-map.md` whose `screen`
+            column matches this screen
+          Do NOT read other screen specs or unrelated component briefs.
+          Do NOT read `05-components/` in full.
+       c. Implement every file this screen requires, INSIDE
+          `<app_package>`:
+          - Page component implementing the wireframe layout per
+            breakpoint from `ux/06a-breakpoints.md`
+          - Data bindings implementing loading, empty, error, and
+            partial-failure states from the data-binding table
+          - Any component from the briefs you just read that is not yet
+            generated (match variant/size/states/token-allowlist/
+            accessibility notes)
+          - Accessibility annotations (accessible name, role, focus
+            order, keyboard behavior, announcement strategy)
+       d. Run `tsc --noEmit` scoped to `<app_package>` (e.g. `cd
+          <app_package> && npx tsc --noEmit`) so errors surface per-unit
+          — do not defer to the end. Fix any errors your generated code
+          produced.
+       e. Commit this ticket's files before moving to the next ticket.
+
+    6. **Styling config (generated once).** Generate `tailwind.config.ts`
+       (or equivalent) inside `<app_package>` from
+       `ux/04-design-tokens.json`. Every color, spacing, radius, shadow,
+       font, motion value resolves to that file. Never read token values
+       from `architecture.md`. Never hardcode a value not in that file.
+       Record `tokens_destination` in the final JSON (e.g.
+       `apps/web/tailwind.config.ts` or `tailwind.config.ts`).
+
+    7. **API clients.** For each endpoint in `ux/03-api-screen-map.md`,
+       implement or reuse the API client inside `<app_package>`. For each
+       ARCHITECTURE GAP, do not invent a backend call — record the gap in
+       `architecture_gaps[]` on the final JSON and stub the UI with a
+       graceful fallback.
+
+    8. **Accessibility.** Resolve every blocking fix listed in
+       `ux/08-accessibility.md`. Record the resolution in
+       `accessibility_fixes_applied[]` on the final JSON.
+
+    9. **Project-level files.** Only after the app-package files exist:
+       - `tsconfig.json` → root if `workspace_layout ==
+         "project-references"`, otherwise inside `<app_package>` (if
+         absent)
+       - `eslint.config.js` → root if the monorepo shares a lint config,
+         otherwise inside `<app_package>` (if absent)
+       - `.env.example` → inside `<app_package>` for per-app env vars;
+         at project root ONLY if env vars are shared across workspaces
+       - **Do NOT** create a root `package.json` if a workspace root
+         already exists.
+       - **Do NOT** create a root `src/` if `app_package != "."`.
+
+    10. **Final typecheck.** Run `tsc --noEmit` once more inside
+        `<app_package>` (or `tsc -b` from the root if
+        `workspace_layout == "project-references"`). Fix any remaining
+        errors your generated code produced.
+
+    11. After implementing, call `add_work_package_comment` for each ticket
+        with the commit hash and list of files changed for that ticket.
+
+    12. After commenting, call `update_work_package` to set `status` to
+        the resolved "Resolved" status id for each ticket.
+
+    13. Never change a ticket's `type` or `project` fields.
+
+    14. Commit all files using the `mcp-server-git` MCP server.
+
+    15. After all files are written and committed, produce ONLY a JSON
+        object with the structure below. No additional text, commentary,
+        or tool calls after the JSON begins. Your final message must
+        start with `{` and end with `}`.
+
+    **All file paths in the JSON are project-root-relative**
+    (`./{project_name}/`), NOT relative to `<app_package>`. In a monorepo
+    that means paths like `apps/web/src/main.tsx`; in a single project,
+    `src/main.tsx`. `app_package` tells downstream tasks where the app
+    lives.
+
+    The JSON must have exactly this structure:
+    ```json
+    {
+      "framework": "react-vite",
+      "package_manager": "pnpm",
+      "workspace_layout": "turbo",
+      "app_package": "apps/web",
+      "ux_handoff_present": true,
+      "tokens_source": "ux/04-design-tokens.json",
+      "tokens_destination": "apps/web/tailwind.config.ts",
+      "components": [
+        {"name": "Button", "path": "apps/web/src/components/ui/Button.tsx",
+         "brief": "ux/05-components/button.md",
+         "props": ["variant", "onClick"], "exports": ["Button"],
+         "states": ["rest","hover","active","focus-visible","disabled","loading","error"]}
+      ],
+      "routes": [
+        {"path": "/dashboard", "component": "DashboardPage",
+         "file": "apps/web/src/pages/DashboardPage.tsx",
+         "layout": "AppShell", "auth_required": true, "lazy": true,
+         "screen_spec": "ux/07-screens/dashboard.md"}
+      ],
+      "state_stores": [
+        {"name": "authStore", "path": "apps/web/src/stores/auth.ts",
+         "pattern": "zustand", "slices": ["user", "token"]}
+      ],
+      "api_clients": [
+        {"name": "userApi", "path": "apps/web/src/api/user.ts",
+         "endpoints": ["GET /users/me", "PATCH /users/me"],
+         "screen_bindings": ["/dashboard", "/settings"]}
+      ],
+      "hooks": ["useAuth", "useDebounce"],
+      "styles": {"system": "tailwind",
+                 "config": "apps/web/tailwind.config.ts",
+                 "tokens_source": "ux/04-design-tokens.json"},
+      "breakpoints": {"source": "ux/06a-breakpoints.md"},
+      "accessibility_fixes_applied": ["ux/08-accessibility.md#contrast-primary"],
+      "architecture_gaps": [
+        {"screen": "/reports", "endpoint": "GET /reports/summary",
+         "reason": "endpoint not exposed in architecture.md"}
+      ],
+      "open_questions": [
+        {"kind": "multiple_react_apps",
+         "detail": "Candidates: apps/web, apps/admin. Implemented in apps/web."}
+      ],
+      "dependencies": [
+        {"name": "react-router-dom", "version": "^6.26.0",
+         "app_package": "apps/web"}
+      ],
+      "env_vars_required": ["VITE_API_URL", "VITE_SENTRY_DSN"]
+    }
+    ```
+
+    Single-project equivalent: `workspace_layout: "single"`,
+    `app_package: "."`, `routes[].file: "src/pages/DashboardPage.tsx"`,
+    `styles.config: "tailwind.config.ts"`, `package_manager: "npm"`.
+
+    Save the final implementation report as
+    `./{project_name}/reports/frontend-implementation-report.md`.
+  expected_output: "A valid JSON object with the above structure."
+  agent: developer
+
+lint_fix_task:
+  description: >
+    Fix ESLint and Prettier violations inside the sandbox. Run AFTER
+    `development_task` and BEFORE `tsconfig_lint_fix_task`.
+
+    If `./{project_name}/reports/lint-report.md` already exists and its
+    front-matter is `passed: true`, you may skip this task.
+
+    **Important:** All operations happen inside the sandbox via MCP tools.
+    All shell commands prefixed with `cd /tmp/{project_name} &&`.
+
+    **Workflow:**
+
+    1. **Reuse or create a sandbox container.**
+       - If `./{project_name}/container_id.txt` exists and is non-empty,
+         read it as `container_id`.
+       - Otherwise initialize a new sandbox with
+         `timbru31/node-alpine-git:latest`, `copy_project` the project in
+         (ignore the tar-extract warning), verify with
+         `ls -la /tmp/{project_name}`, and persist the id both inside the
+         sandbox and back to `./{project_name}/container_id.txt`.
+
+    2. **Install dependencies** (idempotent):
+       ```json
+       {"name":"sandbox_exec","arguments":{"container_id":"<id>","commands":["cd /tmp/{project_name} && npm install"]}}
+       ```
+
+    3. **Run linters**, capturing output:
+       ```json
+       {"name":"sandbox_exec","arguments":{"container_id":"<id>","commands":[
+         "cd /tmp/{project_name} && npx eslint . --ext .ts,.tsx --format json > /tmp/eslint.json 2>&1; echo EXIT:$? >> /tmp/eslint.json",
+         "cd /tmp/{project_name} && npx prettier --check . > /tmp/prettier.txt 2>&1; echo EXIT:$? >> /tmp/prettier.txt"
+       ]}}
+       ```
+       Fetch both logs back with `copy_file_from_sandbox` into
+       `./{project_name}/reports/`.
+
+    4. **Auto-fix first:**
+       ```json
+       {"name":"sandbox_exec","arguments":{"container_id":"<id>","commands":[
+         "cd /tmp/{project_name} && npx eslint . --ext .ts,.tsx --fix",
+         "cd /tmp/{project_name} && npx prettier --write ."
+       ]}}
+       ```
+       Re-run step 3 and record what auto-fix resolved.
+
+    5. **Manually fix the rest.** For each remaining ESLint error, use
+       `write_file_sandbox` to patch the offending file. When the rule is
+       a genuine false positive, add a scoped
+       `// eslint-disable-next-line <rule> -- <reason>` rather than a
+       file-wide disable. Re-run step 3 after each fix.
+
+    6. **Loop** up to 5 iterations. Track each error message you fixed
+       in `eslint_errors_fixed[]` and any that still remain in
+       `remaining_lint_errors[]`.
+
+    7. **Copy back modified files.** Enumerate inside the sandbox:
+       ```
+       cd /tmp/{project_name} &&
+       git status --porcelain=v1 -uall -- . ':(exclude)node_modules' ':(exclude)**/node_modules' \
+         | awk '/^R/ { sub(/.* -> /, ""); print; next } { sub(/^... /, ""); print }' \
+         | awk '!/^node_modules\// && !/\/node_modules\//'
+       ```
+       For each returned path: skip directories, `node_modules/`, `.git/`;
+       otherwise `copy_file_from_sandbox` to `./{project_name}/P`, creating
+       parent directories as needed. Never abort the loop on a single
+       failure — record it and continue.
+
+    8. **Write the report** at `./{project_name}/reports/lint-report.md`
+       with front-matter `passed: <bool>` and per-iteration notes.
+
+    9. **Git commit** the copied-back files via `mcp-server-git`.
+
+    **Sample Output JSON:**
+    ```json
+    {
+      "passed": true,
+      "eslint_errors_fixed": [
+        "react-hooks/exhaustive-deps in src/hooks/useAuth.ts",
+        "jsx-a11y/alt-text in src/components/Hero.tsx"
+      ],
+      "remaining_lint_errors": [],
+      "modified_files": ["src/hooks/useAuth.ts", "src/components/Hero.tsx"],
+      "iterations": 2
+    }
+    ```
+  expected_output: "JSON as above."
+  agent: lint_fixer
+
+tsconfig_lint_fix_task:
+  description: >
+    Fix TypeScript language errors inside the sandbox. Do NOT handle
+    "Cannot find module" errors — those belong to `package_lint_fix_task`.
+
+    If `./{project_name}/reports/tsconfig-lint-report.md` exists and its
+    front-matter is `passed: true`, you may skip this task.
+
+    **Important:** All operations happen inside the sandbox via MCP tools.
+    All shell commands prefixed with `cd /tmp/{project_name} &&`.
+
+    **Workflow:**
+
+    1. **Reuse or create the sandbox** per the standard pattern
+       (see `package_lint_fix_task` for the exact JSON snippets).
+
+    2. **Install dependencies:** `npm install`.
+
+    3. **Run the compiler:**
+       ```json
+       {"name":"sandbox_exec","arguments":{"container_id":"<id>","commands":[
+         "cd /tmp/{project_name} && npx tsc --noEmit -p ./tsconfig.json 2>&1 | tee /tmp/tsc-output.txt"
+       ]}}
+       ```
+       Copy `/tmp/tsc-output.txt` back to `./{project_name}/reports/`.
+
+    4. **Parse errors.** Ignore anything matching `Cannot find module`
+       (TS2307, TS2792). For each remaining language error:
+       - Fix the file inside the sandbox with `write_file_sandbox`
+         (`file_name` relative to `dest_dir=/tmp/{project_name}`).
+       - When the fix is a `tsconfig.json` change (`jsx`, `moduleResolution`,
+         `paths`, `strict`, `lib`, `types`), edit `tsconfig.json` directly.
+       - Re-run `tsc --noEmit`.
+       - Repeat until clean or 5 iterations.
+
+    5. **Copy back every modified file** using the exact `git status` +
+       `copy_file_from_sandbox` loop from `lint_fix_task` step 7.
+
+    6. **Write `./{project_name}/reports/tsconfig-lint-report.md`**
+       describing each fix.
+
+    7. **Git commit** via `mcp-server-git`.
+
+    **Sample Output JSON:**
+    ```json
+    {
+      "passed": true,
+      "language_errors_fixed": [
+        "TS2322 in src/components/Button.tsx: 'children' not in props",
+        "tsconfig.json: added jsx: react-jsx"
+      ],
+      "remaining_module_errors": [],
+      "modified_files": ["src/components/Button.tsx", "tsconfig.json"],
+      "iterations": 2
+    }
+    ```
+  expected_output: "JSON as above."
+  agent: tsconfig_fixer
+
+package_lint_fix_task:
+  description: >
+    Fix module-resolution errors inside the sandbox. Run AFTER
+    `tsconfig_lint_fix_task`.
+
+    If `./{project_name}/reports/package-lint-report.md` exists and its
+    front-matter is `passed: true`, you may skip this task.
+
+    **Important:** All operations happen inside the sandbox via MCP tools.
+    All shell commands prefixed with `cd /tmp/{project_name} &&`.
+
+    **Workflow:**
+
+    1. **Reuse or create the sandbox** per the standard pattern:
+       - If `./{project_name}/container_id.txt` exists and is non-empty,
+         read it as `container_id`.
+       - Otherwise: `sandbox_initialize` with
+         `timbru31/node-alpine-git:latest`, `copy_project` the project in
+         (ignore the tar-extract warning), verify with
+         `ls -la /tmp/{project_name}`, then save the id inside the sandbox
+         and copy it back to `./{project_name}/container_id.txt`.
+
+    2. **Install dependencies:** `npm install`.
+
+    3. **Run the compiler:**
+       ```json
+       {"name":"sandbox_exec","arguments":{"container_id":"<id>","commands":[
+         "cd /tmp/{project_name} && npx tsc --noEmit -p ./tsconfig.json 2>&1 | tee /tmp/tsc-module-errors.txt"
+       ]}}
+       ```
+       Copy the log back to `./{project_name}/reports/`.
+
+    4. **Parse module errors.** For each `Cannot find module 'x'`:
+       - Query the registry:
+         ```json
+         {"name":"sandbox_exec","arguments":{"container_id":"<id>","commands":[
+           "cd /tmp/{project_name} && npm view <module> versions --json"
+         ]}}
+         ```
+       - Select a version compatible with the pinned React/TypeScript
+         version. Never upgrade React as a side effect.
+       - Install with `npm install <module>@<version> --save-exact` (or,
+         for type packages, `npm install -D @types/<module>@<version>
+         --save-exact`).
+       - Re-run step 3.
+       - For each resolved module, record
+         `{"module": "<name>", "version": "<ver>", "source": "registry"}`
+         in `modules_resolved[]`.
+       - If a custom local path import is missing, add a `paths` alias in
+         `tsconfig.json` instead of installing anything.
+
+    5. **Loop** up to 5 iterations.
+
+    6. **Copy back every modified file** using the standard `git status` +
+       `copy_file_from_sandbox` loop.
+
+    7. **Stop the sandbox? NO** — the build_fix_task will reuse it. Write
+       the `container_id` in the report for the next stage.
+
+    8. **Write `./{project_name}/reports/package-lint-report.md`** with
+       front-matter `passed: <bool>`.
+
+    9. **Git commit** via `mcp-server-git`.
+
+    **Sample Output JSON:**
+    ```json
+    {
+      "passed": true,
+      "modules_resolved": [
+        {"module": "react-router-dom", "version": "6.26.2", "source": "registry"},
+        {"module": "@types/react-router-dom", "version": "5.3.3", "source": "registry"}
+      ],
+      "modified_files": ["package.json", "package-lock.json"],
+      "iterations": 1
+    }
+    ```
+  expected_output: "JSON as above."
+  agent: package_fixer
+
+build_fix_task:
+  description: >
+    Make the frontend **production build** succeed inside the sandbox.
+    Run AFTER the tsconfig and package fixers.
+
+    The repo may be a single Vite React app, a Next.js/Remix/Astro app,
+    a library that emits `.d.ts` + bundles, or a monorepo
+    (npm/pnpm/yarn/bun workspaces, Nx, Turborepo, Lerna,
+    project references). Do NOT hardcode a toolchain — detect it.
+
+    If `./{project_name}/reports/build-report.md` exists with front-matter
+    `passed: true`, you may skip this task.
+
+    **Important:** All operations happen inside the sandbox via MCP tools.
+    All shell commands prefixed with `cd /tmp/{project_name} &&`.
+
+    **Workflow:**
+
+    1. **Reuse or create the sandbox** per the standard pattern.
+
+    2. **Detect the toolchain.** Inspect inside the sandbox:
+       ```
+       ls -la
+       *"Also read `./{project_name}/reports/frontend-implementation-report.md` for the 
+       `workspace_layout`, `app_package`, and `package_manager` declared by 
+       `development_task`. Use them only as a hint — the filesystem is authoritative. 
+       If they disagree, trust the filesystem and do not fail the task."*
+       cat package.json 2>/dev/null
+       ls -la pnpm-lock.yaml yarn.lock bun.lockb package-lock.json 2>/dev/null
+       cat pnpm-workspace.yaml turbo.json nx.json lerna.json 2>/dev/null
+       find . -maxdepth 3 -name package.json -not -path '*/node_modules/*'
+       cat tsconfig*.json 2>/dev/null
+       ls -la */vite.config.* */next.config.* */remix.config.* */astro.config.* */tsup.config.* */webpack.config.* 2>/dev/null
+       ```
+       Record in the report:
+       - `PACKAGE_MANAGER` = npm | pnpm | yarn | bun
+       - `INSTALL_CMD` = `npm ci` | `pnpm install --frozen-lockfile` |
+         `yarn install --immutable` | `bun install --frozen-lockfile`
+       - `BUILD_CMD` = root `scripts.build` if present → orchestrator
+         (`turbo run build`, `nx run-many -t build`, `lerna run build`,
+         `pnpm -r build`, `yarn workspaces foreach -pt run build`) →
+         `tsc -b` if root tsconfig has `references` → per-package
+         `build` scripts if no aggregator.
+       - `OUTPUT_DIR` = `dist/` (Vite/Nest/tsup), `.next/` (Next.js),
+         `build/` (CRA/Remix), `out/` (Astro static).
+
+    3. **Install** with `INSTALL_CMD`.
+
+    4. **Run the build**, capturing the full log:
+       ```json
+       {"name":"sandbox_exec","arguments":{"container_id":"<id>","commands":[
+         "cd /tmp/{project_name} && <BUILD_CMD> > /tmp/build-output.txt 2>&1; echo EXIT:$? >> /tmp/build-output.txt"
+       ]}}
+       ```
+       Copy `/tmp/build-output.txt` back to
+       `./{project_name}/reports/build-output.txt`.
+       Parse the trailing `EXIT:<code>` line — a green build also requires
+       `ls <OUTPUT_DIR>` to be non-empty.
+
+    5. **Classify failures** into three buckets:
+       - **Language / type errors** (`TS2xxx`, syntax, decorators) — NOT
+         yours; append to `remaining_build_errors[]`.
+       - **Module resolution / version errors** (`TS2307`, `TS2792`,
+         `Cannot find module`, `No matching version`) — NOT yours; append
+         to `remaining_build_errors[]`.
+       - **Build-specific errors** — orchestrator config, tsconfig project
+         refs, `composite`, `noEmit`, `outDir`, `rootDir`,
+         `vite.config.*` `build.*` (base, outDir, rollupOptions),
+         `next.config.*` (output: 'export' vs server routes, images,
+         transpilePackages), `remix.config.*`, `astro.config.*`,
+         webpack / rollup / swc / esbuild / tsup config, `package.json`
+         `exports` / `main` / `types` / `files`, asset globs,
+         Tailwind/PostCSS config, dynamic-import / circular-import
+         failures that only surface at bundle time, `.d.ts` rollup,
+         `declarationMap`. **These are what you fix.**
+
+       In monorepos, run per-package builds manually
+       (`pnpm -F <pkg> build` / `nx run <pkg>:build` /
+       `cd packages/<pkg> && <pm> run build`) to surface ALL errors
+       before starting to fix.
+
+    6. **Fix loop (max 5 iterations).** For each build-specific error:
+       - Identify the responsible file/config.
+       - Apply the smallest change with `write_file_sandbox`.
+       - Re-run the SAME `BUILD_CMD`.
+       - Track fixed errors in `build_errors_fixed[]` and still-failing
+         ones in `remaining_build_errors[]`.
+       - Prefer config fixes over source rewrites; per-package fixes over
+         workspace-wide ones; never touch `node_modules`.
+
+    7. **Copy back modified files** using the standard `git status` +
+       `copy_file_from_sandbox` loop.
+
+    8. **Stop the sandbox** with `sandbox_stop` and truncate
+       `./{project_name}/container_id.txt`.
+
+    9. **Write `./{project_name}/reports/build-report.md`** with
+       front-matter:
+       ```yaml
+       ---
+       passed: <true|false>
+       package_manager: <npm|pnpm|yarn|bun>
+       build_command: <BUILD_CMD>
+       orchestrator: <npm-scripts|turbo|nx|lerna|pnpm-recursive|yarn-workspaces|none>
+       workspace_layout: <single|workspaces|nx|turbo|lerna|pnpm-workspaces|project-references>
+       iterations: <n>
+       ---
+       ```
+
+    10. **Git commit** via `mcp-server-git`.
+
+    **Sample Output JSON — single Vite app:**
+    ```json
+    {
+      "passed": true,
+      "package_manager": "npm",
+      "build_command": "npm run build",
+      "orchestrator": "npm-scripts",
+      "workspace_layout": "single",
+      "build_errors_fixed": [
+        "vite.config.ts: missing `base: './'` for relative asset paths",
+        "tsconfig.json: `jsx` was set to 'preserve'; changed to 'react-jsx' for build"
+      ],
+      "remaining_build_errors": [],
+      "modified_files": ["vite.config.ts", "tsconfig.json"],
+      "iterations": 2
+    }
+    ```
+
+    If any build-specific error remains, set `passed: false` and populate
+    `remaining_build_errors[]`.
+  expected_output: "JSON as above."
+  agent: build_fixer
+
+verify_fix_task:
+  description: >
+    Make the built frontend actually run AND conform to the UX handoff
+    package. Run AFTER `build_fix_task`.
+
+    A green build is not a working app, and a working app is not a
+    UX-conformant app. This task starts the production build (or dev
+    server) from `<app_package>`, exercises every route in the screen
+    inventory, audits per-route UX conformance, fixes every runtime and
+    conformance failure it can, and produces `.env.example`.
+
+    If `./{project_name}/reports/verify-report.md` exists with
+    front-matter `passed: true`, you may skip this task.
+
+    **Important:** All operations happen inside the sandbox via MCP tools.
+    All shell commands are prefixed with `cd /tmp/{project_name}` (or
+    `cd /tmp/{project_name}/<app_package>` for app-scoped commands).
+
+    **Workflow:**
+
+    1. **Reuse or create the sandbox** per the standard pattern:
+       - If `./{project_name}/container_id.txt` exists and is non-empty,
+         read it as `container_id`.
+       - Otherwise: `sandbox_initialize` with
+         `timbru31/node-alpine-git:latest`, `copy_project` the project in
+         (ignore the tar-extract warning), verify with
+         `ls -la /tmp/{project_name}`, then save the id inside the sandbox
+         and copy it back to `./{project_name}/container_id.txt`.
+
+    2. **Read the implementation report.** Read
+       `./{project_name}/reports/implementation-report.md` and extract:
+       - `app_package` (e.g. `"."` or `"apps/web"`) — start the app from
+         here, not from the project root
+       - `package_manager` — use the matching start command
+       - `workspace_layout` — determines whether start commands run from
+         root (`pnpm -F <pkg> preview`) or from `<app_package>` (`npm run
+         preview`)
+       - `routes[]` — the exact route list to smoke-test and audit
+       - `ux_handoff_present` — if false, skip steps 6–8 (UX conformance)
+       - `architecture_gaps[]` — cross-check against
+         `ux/03-api-screen-map.md` in step 8
+       If the report is missing or `app_package` is unparseable, fail the
+       task with a clear reason — do not guess.
+
+    3. **Pick a browser strategy** in this order of preference:
+       - `npx playwright install chromium --with-deps` — record
+         `browser_strategy: "playwright"`.
+       - `npm install -D puppeteer` — record `"puppeteer"`.
+       - `curl` + `jsdom` — record `"curl+jsdom"`.
+
+    4. **Start the app in the background FROM `<app_package>`.** Use the
+       layout-aware command:
+       - `app_package == "."` → `cd /tmp/{project_name} && <start-command>`
+       - monorepo → `cd /tmp/{project_name}/<app_package> && <start-command>`
+         or `cd /tmp/{project_name} && pnpm -F <pkg> <start-command>`
+       Start commands by framework:
+       - Vite: `npm run preview` (uses `dist/`) or `npm run dev`
+       - Next.js: `npm run start` (after `next build`) or `npm run dev`
+       - Remix / Astro: their standard `start` / `preview` scripts
+       Capture the pid, log to `/tmp/app.log`, wait for the port to listen
+       (`nc -z localhost <port>` loop, up to 30s). If the port never
+       listens, read `/tmp/app.log` and fix the first exception before
+       proceeding.
+
+    5. **Smoke checks per route** (from `implementation-report.md#routes`,
+       not from re-reading the screen inventory). For each route:
+       - Playwright/puppeteer: navigate, wait for network idle, assert
+         `document.body.innerText.trim().length > 0`, assert no console
+         errors, no unhandled rejections, no `<div>Error boundary</div>`
+         text, HTTP 200 on the top-level document.
+       - curl+jsdom: `curl -s -o /dev/null -w '%<http_code>'` must be 200;
+         fetch body, feed to `jsdom`, assert
+         `body.textContent.trim().length > 0`.
+       Write the script into the sandbox with `write_file_sandbox` under
+       `/tmp/{project_name}/scripts/verify-smoke.<ts|mjs>`.
+
+    6. **Per-route UX conformance audit — scoped, do not load the full
+       package.** Skip this step if `implementation-report.md#
+       ux_handoff_present` is false.
+       - Read `ux/99-handoff-index.md` ONCE.
+       - For each route in `implementation-report.md#routes`:
+         a. Read ONLY `ux/07-screens/<screen>.md` for this route.
+         b. Read ONLY the component briefs the index lists for this
+            screen in `05-components/`.
+         c. Run the per-route checks:
+            - **Route resolves.** 200 and a recognizable heading from the
+              screen spec renders. Missing →
+              `{"kind":"missing_route","screen":"<name>","spec":"<path>"}`.
+            - **Component states.** Each component group the index lists
+              for this screen exposes its documented states (e.g. Button
+              renders `disabled`, `loading`, visible focus ring on
+              keyboard focus). Any missing →
+              `{"kind":"missing_state","component":"<name>","state":"<state>"}`.
+            - **API bindings.** Each row in the screen's data-binding
+              table calls the named endpoint (or has an MSW handler) and
+              renders loading, empty, error, partial-failure states when
+              the endpoint is absent / returns 4xx/5xx. Missing →
+              `{"kind":"missing_binding","screen":"<name>","endpoint":"<method path>"}`.
+            - **Accessibility.** Primary interactive element has the
+              accessible name from the screen spec, keyboard focus order
+              matches, dynamic updates use the documented announcement
+              strategy, and every blocking fix in `ux/08-accessibility.md`
+              that applies to this screen is resolved. Failing →
+              `{"kind":"a11y_violation","screen":"<name>","issue":"<desc>"}`.
+         d. Record findings, then discard the spec from your working set
+            before the next route.
+
+    7. **Global token-drift check — once.** Parse
+       `ux/04-design-tokens.json` once. Scan the styling config
+       (`implementation-report.md#styles.config`) for any hex value,
+       spacing number, radius, shadow, or motion duration not present in
+       the token file. Any literal not in the allowlist →
+       `{"kind":"token_drift","value":"<literal>","file":"<path>"}`.
+
+    8. **Global architecture-gap check — once.** Read
+       `ux/03-api-screen-map.md` gaps and
+       `implementation-report.md#architecture_gaps`. Every gap in the API
+       map must appear in `architecture_gaps[]` or have an MSW mock in
+       `src/mocks/handlers.ts`. Orphaned →
+       `{"kind":"orphaned_gap","screen":"<name>","endpoint":"<endpoint>"}`.
+
+    9. **Fix failures.** Apply the smallest fix per failure; re-run the
+       same smoke check and conformance check after each fix. Common root
+       causes:
+       - **Missing env var** (empty API URL, undefined `VITE_*`): add a
+         default in `.env.development`, add to `env_vars_required[]`,
+         write `.env.example`. Do NOT hardcode the value in source.
+       - **Backend unreachable**: install `msw`, add
+         `src/mocks/handlers.ts` with one handler per endpoint in
+         `ux/03-api-screen-map.md` (not just `architecture.md`), wire
+         `setupWorker` into the entry point guarded by
+         `import.meta.env.DEV` or `process.env.NODE_ENV !== 'production'`.
+       - **Route 404** (SPA fallback missing, Next route file missing):
+         add `<Route path="*" element={<NotFound/>}/>`, the Next route
+         file, or a Vite `server.fallback` / static host rule.
+       - **Hydration mismatch** (SSR): ensure `Date.now()` / `Math.random()`
+         / `window.*` is only accessed in `useEffect`.
+       - **Blank root** (runtime crash): read `/tmp/app.log` and the
+         browser console output, fix the first exception, re-run.
+       - **Conformance failures**: fix the missing route / state / binding
+         / a11y annotation / token drift / orphaned gap by editing the
+         app inside `<app_package>`.
+
+    10. **Loop** up to 5 iterations. Track fixed runtime failures in
+        `tests_fixed[]`, fixed conformance failures in
+        `ux_conformance_fixed[]`, still-failing runtime in
+        `remaining_failures[]`, still-failing conformance in
+        `ux_conformance_failures[]`.
+
+    11. **Scan for env vars.** Grep the source for
+        `import.meta.env.VITE_[A-Z0-9_]+` and
+        `process.env.NEXT_PUBLIC_[A-Z0-9_]+`. Deduplicate into
+        `env_vars_required[]`. Write or update `.env.example` inside
+        `<app_package>` (or at project root if env vars are shared across
+        workspaces). Include `.env.example` in `modified_files[]`.
+
+    12. **Copy back modified files** using the standard `git status` +
+        `copy_file_from_sandbox` loop. Enumerate inside the sandbox:
+        ```
+        cd /tmp/{project_name} &&
+        git status --porcelain=v1 -uall -- . \
+          ':(exclude)node_modules' ':(exclude)**/node_modules' \
+          ':(exclude)dist' ':(exclude)**/dist' ':(exclude).next' ':(exclude)**/.next' \
+          | awk '/^R/ { sub(/.* -> /, ""); print; next } { sub(/^... /, ""); print }' \
+          | awk '!/^node_modules\// && !/\/node_modules\//'
+        ```
+        For each returned path: skip directories, `node_modules/`, `.git/`,
+        `dist/`, `.next/`; otherwise `copy_file_from_sandbox` to
+        `./{project_name}/P`, creating parent directories as needed. Never
+        abort the loop on a single failure — record it and continue.
+
+    13. **Stop the sandbox** with `sandbox_stop` and truncate
+        `./{project_name}/container_id.txt`.
+
+    14. **Write `./{project_name}/reports/verify-report.md`** with
+        front-matter:
+        ```yaml
+        ---
+        passed: <true|false>
+        ux_conformance_passed: <true|false>
+        tests_run: <n>
+        iterations: <n>
+        browser_strategy: <playwright|puppeteer|curl+jsdom>
+        ---
+        ```
+        with a per-route summary table, the conformance findings, and a
+        block per remaining failure.
+
+    15. **Git commit** via `mcp-server-git`.
+
+    **Sample Output JSON:**
+    ```json
+    {
+      "passed": true,
+      "tests_run": 7,
+      "tests_fixed": [
+        "/dashboard: blank root — fixed missing Suspense wrapper",
+        "/settings: backend /users/me unreachable — added MSW handler",
+        "Hydration mismatch on / — moved Date.now() into useEffect"
+      ],
+      "remaining_failures": [],
+      "ux_conformance_passed": true,
+      "ux_conformance_fixed": [
+        "/reports: missing route per ux/02-screen-inventory.md — added ReportsPage",
+        "Button: missing loading state per ux/05-components/button.md",
+        "tailwind.config.ts: #2563EB not in ux/04-design-tokens.json — replaced with color.primary.500"
+      ],
+      "ux_conformance_failures": [],
+      "env_vars_required": ["VITE_API_URL", "VITE_SENTRY_DSN"],
+      "browser_strategy": "playwright",
+      "modified_files": [
+        ".env.example",
+        "src/main.tsx",
+        "src/mocks/handlers.ts",
+        "src/pages/Dashboard.tsx",
+        "src/pages/Home.tsx",
+        "src/pages/Reports.tsx",
+        "src/components/ui/Button.tsx",
+        "tailwind.config.ts"
+      ],
+      "iterations": 4
+    }
+    ```
+    Set `ux_conformance_passed: false` and populate
+    `ux_conformance_failures[]` if any conformance failure remains. Set
+    `passed: false` if any runtime failure remains.
+  expected_output: "JSON as above."
+  agent: verify_fixer
