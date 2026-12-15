@@ -1,51 +1,35 @@
-import json
 import os
-import re
-from pathlib import Path
-from sys import implementation
-from typing import Any, List, Tuple
+from typing import Any, List, Optional, Tuple
 
-from crewai import LLM, Agent, Crew, Task, TaskOutput
+from crewai import Agent, Crew, Task, TaskOutput
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.mcp import MCPServerStdio, create_static_tool_filter
 from crewai.project import CrewBase, agent, crew, task
-from crewai.skills.loader import activate_skill, discover_skills
-from backend_crew.skills.monorepo import monorepo_skills
-from crewai_tools import DirectoryReadTool, FileReadTool, FileWriterTool
+from crewai_fs_plus import DirectoryReadTool
+from crewai_tools import FileReadTool, FileWriterTool
 from pydantic import BaseModel
 
 from backend_crew.crews.guardrail import valid_json_syntax
 from backend_crew.crews.llms import (
     deepseek,
     deepseekv4flash,
-    function_calling_llm,
+    qwen3coder,
     qwen38_27b,
 )
 from backend_crew.crews.mcp_servers import DEVELOPER_TOOLS, openproject_mcp
-from backend_crew.crews.schema import DevelopmentImplementation
+from backend_crew.crews.schema import (
+    BuildFixReport,
+    PackageFixReport,
+    TsconfigFixReport,
+    DevelopmentImplementation,
+)
 from backend_crew.mcps.git import developer
 from backend_crew.skills.linting import linting_skills
+from backend_crew.skills.monorepo import monorepo_skills
 from backend_crew.skills.nestjs import activated_nestjs_skills
 from backend_crew.skills.typescript import typescript_skills
-from backend_crew.tools.json_fencing_tool import FixJSONFencingTool
 from backend_crew.tools.rag import rag_tool
 
-
-class PackageFixReport(BaseModel):
-    passed: bool
-    modules_resolved: List[dict]  # list of {module, version, source}
-    modified_files: List[str]
-    iterations: int
-    commit_id: str
-
-class TsconfigFixReport(BaseModel):
-    passed: bool
-    language_errors_fixed: List[str]
-    remaining_module_errors: List[str]
-    modified_files: List[str]
-    iterations: int
-    implementation: DevelopmentImplementation
-    linting: PackageFixReport
 
 @CrewBase
 class DeveloperCrew:
@@ -65,7 +49,7 @@ class DeveloperCrew:
             directory=base_path,
             description="Read the content of a file, e.g., architecture.md",
         )
-        self.dir_reader = DirectoryReadTool(directory=base_path)
+        self.dir_reader = DirectoryReadTool(directory=base_path, blacklist=["**/node_modules/**", ".git/**", ".nx/**", ".pnpm/**"])
         self.file_writer = FileWriterTool(
             directory=base_path,
             description="Write or overwrite a file with given content",
@@ -85,6 +69,7 @@ class DeveloperCrew:
                     "copy_project",
                     "write_file_sandbox",
                     "copy_file_from_sandbox",
+                    "sandbox_stop",          # ← new
                 ]
             ),
             cache_tools_list=True,
@@ -109,6 +94,26 @@ class DeveloperCrew:
             except Exception as e:
                 return False, f"Failed to parse TsconfigFixReport: {e}"
 
+        def check_build_errors(result: TaskOutput) -> Tuple[bool, str]:
+            """
+            Guardrail: fail the task if the production build still has errors.
+            """
+            try:
+                if result.pydantic:
+                    report = result.pydantic
+                else:
+                    report = BuildFixReport.model_validate_json(result.raw)
+                if not report.passed:
+                    return (
+                        False,
+                        "Build still failing. Kindly resolve the remaining build errors: "
+                        + ", ".join(report.remaining_build_errors),
+                    )
+                return True, report
+            except Exception as e:
+                return False, f"Failed to parse BuildFixReport: {e}"
+
+        self.check_build_errors = check_build_errors
         self.check_tsconfig_lint_errors = check_tsconfig_lint_errors
 
         def check_package_lint_errors(result: TaskOutput) -> Tuple[bool, str]:
@@ -122,7 +127,7 @@ class DeveloperCrew:
                 else:
                     report = PackageFixReport.model_validate_json(result.raw)
                 if not report.passed:
-                    return False, f"Kindly resolve the unresolved errors (Execute )"
+                    return False, "Kindly resolve the unresolved errors (Execute )"
                 return True, report
             except Exception as e:
                 return False, f"Failed to parse PackageFixReport: {e}"
@@ -171,7 +176,20 @@ class DeveloperCrew:
             llm=qwen38_27b,
             max_iter=200,
             verbose=True,
-            function_calling_llm=function_calling_llm,
+            function_calling_llm=qwen3coder,
+        )
+    
+    @agent
+    def build_fixer(self) -> Agent:
+        return Agent(
+            config=self.agents_config["build_fixer"],
+            tools=[self.file_reader, self.file_writer, self.dir_reader],
+            mcps=[self.mcp_sandbox, developer],
+            allow_delegation=False,
+            llm=qwen38_27b,
+            max_iter=200,
+            verbose=True,
+            function_calling_llm=qwen3coder,
         )
 
     @task
@@ -209,6 +227,18 @@ class DeveloperCrew:
             output_json=TsconfigFixReport,
             guardrails=[valid_json_syntax, self.check_tsconfig_lint_errors],
             guardrail_max_retries=100,
+        )
+    
+    @task
+    def build_fix_task(self) -> Task:
+        task_config = self.tasks_config["build_fix_task"]
+        return Task(
+            config=task_config,
+            agent=self.build_fixer(),
+            output_json=BuildFixReport,
+            guardrails=[valid_json_syntax, self.check_build_errors],
+            guardrail_max_retries=100,
+            # context=[self.tsconfig_lint_fix_task()],   # run after tsc is clean
         )
 
     @crew

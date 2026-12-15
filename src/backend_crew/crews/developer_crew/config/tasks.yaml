@@ -327,4 +327,206 @@ package_lint_fix_task:
 
     **Important:** Do not stop the sandbox. Document the container id in the report for the next task to use.
   expected_output: "JSON as above."
-  agent: package_fixer
+  agent: 
+  
+
+build_fix_task:
+  description: >
+    Make the project's **production build** succeed inside the sandbox. Run
+    **after** TypeScript language errors (tsconfig task) and module‑resolution
+    errors (package task) have been addressed.
+
+    The repository may be a single package, a polyglot of packages in a
+    monorepo (npm/pnpm/yarn/bun workspaces, Nx, Turborepo, Lerna, pnpm
+    project references), a library that emits `.d.ts` + bundles, or a
+    full‑stack app (Next.js, Remix, SvelteKit, Vite, Astro…). Do **not**
+    hardcode a toolchain — detect it.
+
+    If `./{project_name}/reports/build-report.md` exists and its front‑matter
+    is `passed: true`, you may skip this task. Otherwise make the build pass.
+
+    **Important:** All operations happen inside the sandbox, via MCP sandbox
+    tools. All shell commands must be prefixed with `cd /tmp/{project_name} &&`
+    unless noted.
+
+    **Step‑by‑step workflow:**
+
+    1. **Reuse or create a sandbox container.**
+       - If `./{project_name}/container_id.txt` exists and is non‑empty, read
+         it as `container_id`.
+       - Otherwise initialize a new sandbox
+         (`timbru31/node-alpine-git:latest`, or an image that matches the
+         detected package manager — e.g. a Node image with `pnpm`/`yarn`
+         preinstalled if the lockfile demands it), copy the project in:
+         ```json
+         {"name":"copy_project","arguments":{"container_id":"<id>","local_src_dir":"./{project_name}"}}
+         ```
+         (Ignore the expected `failed to extract tar archive: command exited with code 2` error.)
+         Then persist the id:
+         ```json
+         {"name":"sandbox_exec","arguments":{"container_id":"<id>","commands":["echo <id> > /tmp/{project_name}/container_id.txt"]}}
+         ```
+         and `copy_file_from_sandbox` it back to `./{project_name}/container_id.txt`.
+
+    2. **Detect the toolchain** (all reads happen inside the sandbox).
+       Inspect, at minimum:
+       ```
+       ls -la
+       cat package.json 2>/dev/null
+       ls -la pnpm-lock.yaml yarn.lock bun.lockb package-lock.json 2>/dev/null
+       cat pnpm-workspace.yaml turbo.json nx.json lerna.json 2>/dev/null
+       find . -maxdepth 3 -name package.json -not -path '*/node_modules/*'
+       cat tsconfig*.json 2>/dev/null
+       ls -la */vite.config.* */next.config.* */nest-cli.json */tsup.config.* */webpack.config.* 2>/dev/null
+       ```
+       From this decide three things and record them in the report:
+       - `PACKAGE_MANAGER`  → one of `npm | pnpm | yarn | bun`
+       - `INSTALL_CMD`     → matching install (prefer the frozen/CI form:
+         `npm ci`, `pnpm install --frozen-lockfile`, `yarn install --immutable`,
+         `bun install --frozen-lockfile`)
+       - `BUILD_CMD`       → the command that builds the **whole** workspace.
+         Preference order: root `package.json` `scripts.build` → orchestrator
+         (`turbo run build` / `nx run-many -t build` / `lerna run build` /
+         `pnpm -r build` / `yarn workspaces foreach -pt run build`) →
+         `tsc -b` if root tsconfig has `references` → per‑package builds if
+         no aggregator exists.
+
+    3. **Install dependencies** (idempotent):
+       ```json
+       {"name":"sandbox_exec","arguments":{"container_id":"<id>","commands":["cd /tmp/{project_name} && <INSTALL_CMD>"]}}
+       ```
+
+    4. **Run the production build** and capture the **full** log:
+       ```json
+       {"name":"sandbox_exec","arguments":{"container_id":"<id>","commands":["cd /tmp/{project_name} && <BUILD_CMD> > /tmp/build-output.txt 2>&1; echo EXIT:$? >> /tmp/build-output.txt"]}}
+       ```
+       Fetch it locally:
+       ```json
+       {"name":"copy_file_from_sandbox","arguments":{"container_id":"<id>","sandbox_file_path":"/tmp/build-output.txt","local_dest_dir":"./{project_name}/reports"}}
+       ```
+       Parse the final `EXIT:<code>` line to know success/failure. Also check
+       that the expected emit directory exists and is non‑empty (e.g. the
+       `outDir` of the root tsconfig, or the per‑package `dist/`) — a build
+       that "succeeds" but emits nothing is a build error.
+
+    5. **Classify the failures.** Bucket them into exactly three groups:
+       - **Language / type errors** — `TS2xxx`, syntax errors, decorator
+         metadata — **not yours**, append to `remaining_build_errors`, leave
+         for the tsconfig fixer.
+       - **Module resolution / version errors** — `TS2307` / `TS2792` /
+         `Cannot find module` / `No matching version` — **not yours**, append
+         to `remaining_build_errors`, leave for the package fixer.
+       - **Build‑specific errors** — everything else: orchestrator config
+         (`turbo.json` `pipeline`, `nx.json` `targetDefaults`, `lerna.json`
+         `run`, `pnpm-workspace.yaml` `packages` globs), tsconfig project
+         references / `composite` / `noEmit` / `outDir` / `rootDir`,
+         `nest-cli.json` `sourceRoot` / `compilerOptions.webpack` /
+         `entryFile` / `assets`, `vite.config.*` `build.*`,
+         `next.config.*` / `remix.config.*` / `svelte.config.*` build knobs,
+         webpack / rollup / swc / esbuild / tsup config, `package.json`
+         `exports` / `main` / `types` / `files` / `sideEffects`, asset globs,
+         CSS/tailwind postcss config, dynamic‑import / circular‑import
+         failures that only surface at bundle time, TS emit failures (`.d.ts`
+         rollup, `declarationMap`), and per‑package cyclic dependencies that
+         the orchestrator refuses to topologically sort. **These are the ones
+         you fix.**
+
+       Also note that in monorepos the orchestrator may abort on the first
+       failing package — run per‑package builds manually inside the sandbox
+       (e.g. `pnpm -F <pkg> build`, `nx run <pkg>:build`, or
+       `cd packages/<pkg> && <pm> run build`) to surface *all* remaining
+       errors before starting to fix, so you don't loop 5 times.
+
+    6. **Fix loop (max 5 iterations).** For each build‑specific error:
+       - Identify the responsible file / config.
+       - Apply the smallest change with `write_file_sandbox`, e.g.
+         ```json
+         {"name":"write_file_sandbox","arguments":{"container_id":"<id>","file_name":"turbo.json","file_contents":"…","dest_dir":"/tmp/{project_name}"}}
+         ```
+       - Re‑run the **same** `BUILD_CMD` (step 4).
+       - Track each fixed error message in `build_errors_fixed[]`.
+       - Track each still‑failing build‑specific error in
+         `remaining_build_errors[]`.
+       - Prefer config fixes over source rewrites; prefer per‑package fixes
+         over workspace‑wide ones; do not touch `node_modules`.
+
+    7. **Copy back every modified file** to the host. Enumerate inside the
+       sandbox:
+       ```
+       cd /tmp/{project_name} &&
+       git status --porcelain=v1 -uall -- . ':(exclude)node_modules' ':(exclude)**/node_modules' \
+         | awk '/^R/ { sub(/.* -> /, ""); print; next } { sub(/^... /, ""); print }' \
+         | awk '!/^node_modules\// && !/\/node_modules\//'
+       ```
+       For EACH returned path `P`:
+         i.   Skip `""`, directories, `node_modules/…`, `.git/…`, anything
+              ignored by `git check-ignore -q P`, and lockfile‑only noise if
+              you did not modify it.
+         ii.  `copy_file_from_sandbox` with source `/tmp/{project_name}/P` and
+              destination `./{project_name}/P` (create parent dirs first).
+         iii. On failure: append `{path, error}` to a failures list and
+              **continue** — never abort the batch.
+         iv.  Record each successfully‑copied path for `modified_files[]`.
+
+    8. **Stop the sandbox and clear the id file.**
+       ```json
+       {"name":"sandbox_stop","arguments":{"container_id":"<id>"}}
+       ```
+       Then truncate `./{project_name}/container_id.txt` on the host.
+
+    9. **Write the human‑readable report** at
+       `./{project_name}/reports/build-report.md`. Include front‑matter:
+       ```yaml
+       ---
+       passed: <true|false>
+       package_manager: <npm|pnpm|yarn|bun>
+       build_command: <BUILD_CMD>
+       orchestrator: <npm-scripts|turbo|nx|lerna|pnpm-recursive|yarn-workspaces|none>
+       workspace_layout: <single|workspaces|nx|turbo|lerna|pnpm-workspaces|project-references>
+       iterations: <n>
+       ---
+       ```
+       Then a short section per iteration: failing package(s), root cause,
+       file(s) changed, evidence from the build log.
+
+    10. **Git commit** the copied‑back files via `mcp-server-git`.
+
+    **Sample Output JSON — single package:**
+    ```json
+    {
+      "passed": true,
+      "build_errors_fixed": [
+        "tsconfig.build.json: noEmit was true, prevented emit",
+        "webpack.config.js: missing ts-loader transpileOnly flag"
+      ],
+      "remaining_build_errors": [],
+      "modified_files": ["tsconfig.build.json", "webpack.config.js"],
+      "iterations": 2
+    }
+    ```
+
+    **Sample Output JSON — monorepo:**
+    ```json
+    {
+      "passed": true,
+      "build_errors_fixed": [
+        "turbo.json: 'pipeline' key renamed to 'tasks' on turbo v2",
+        "packages/shared/tsconfig.json: composite was false, breaking project references",
+        "packages/api/package.json: missing main/types pointing to dist",
+        "apps/web/next.config.js: output: 'export' conflicting with server routes"
+      ],
+      "remaining_build_errors": [],
+      "modified_files": [
+        "turbo.json",
+        "packages/shared/tsconfig.json",
+        "packages/api/package.json",
+        "apps/web/next.config.js"
+      ],
+      "iterations": 3
+    }
+    ```
+
+    If any build‑specific error remains after max iterations, set `passed` to
+    `false` and populate `remaining_build_errors`.
+  expected_output: "JSON as above."
+  agent: build_fixer
