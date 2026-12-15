@@ -1,15 +1,16 @@
 import os
-from pathlib import Path
-
-from crewai.skills.loader import activate_skill, discover_skills
 
 _script_dir = os.path.dirname(os.path.abspath(__file__))
-_k8s_skills_path = os.path.join(
-    _script_dir, "..", "..", "..", "libs", "agentic-awesome-skills", "skills", "kubernetes-ops"
+_skills_dir = os.path.join(
+    _script_dir, "..", "..", "..", "libs", "agentic-awesome-skills", "skills"
 )
-_k8s_hardening_skills_path = os.path.join(
-    _script_dir, "..", "..", "..", "libs", "agentic-awesome-skills", "skills", "kubernetes-hardening"
-)
-
+_k8s_skills_paths = [
+    os.path.join(_skills_dir, n)
+    for n in (
+        "kubernetes-hardening",
+        "kubernetes-ops",
+        "mobile-design",
+    )
+]
 # Activate them (loads full SKILL.md body)
-k8s_skills = [_k8s_skills_path, _k8s_hardening_skills_path]
+k8s_skills = _k8s_skills_paths
