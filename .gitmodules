@@ -4,3 +4,6 @@
 [submodule "libs/nestjs-skills"]
 	path = libs/nestjs-skills
 	url = https://github.com/amirtaherkhani/nestjs-skills
+[submodule "libs/cardano-dev-skills"]
+	path = libs/cardano-dev-skills
+	url = https://github.com/cardano-foundation/cardano-dev-skills
