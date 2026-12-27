@@ -1,62 +1,185 @@
 
 create_tickets_task:
   description: >
-    Read the approved PRD at `./{project_name}/reports/requirements.md` and the
-    architecture at `./{project_name}/reports/architecture.md`, then create
-    the corresponding work packages in OpenProject.
+    Read the approved PRD at `{base_path}/reports/requirements.md`,
+    the architecture at `{base_path}/reports/architecture.md`, AND — if
+    present — the UX handoff package at `{base_path}/ux/`
+    (`99-handoff-index.md`, `02-screen-inventory.md`, and the spec files
+    they reference). Create the corresponding work packages in OpenProject
+    for the backend developer crew, the frontend developer crew, AND the
+    mobile developer crew.
 
     Requirements:
     {requirements}
 
+    **Source-of-truth boundaries:**
+    - Backend tickets come from `{base_path}/reports/architecture.md` — services,
+      modules, endpoints, event flows, integrations.
+    - Frontend AND mobile tickets BOTH come from `ux/` — every screen in
+      `ux/02-screen-inventory.md`, plus shared infrastructure the handoff
+      index calls out (AppShell, providers, design-token config, shared
+      component families). Mobile consumes the same UX handoff under the
+      assumption that it is compatible; if a spec carries mobile-specific
+      annotations (a `Mobile considerations` section or a sibling
+      `*.mobile.md`), those annotations refine the mobile ticket's
+      acceptance criteria.
+    - If `{base_path}/ux/` is missing (UX crew not run), create ONLY
+      the backend tickets. Do NOT add an entry to `failed[]` for this — the
+      absence of UX is not a failure of this task. Do NOT invent frontend
+      OR mobile work without a UX handoff.
+
     **Process:**
+
     1. Call `get_project` with project slug `{openproject_project_slug}` to
-       confirm the project exists and capture its numeric `id`. If the project
-       doesn't exist, call `create_project` to create it.
-    2. Call `list_types` and `list_statuses` for the resolved project. Map the
-       architecture's "Task"/"Bug"/"Feature" language to the project's actual
+       confirm the project exists and capture its numeric `id`. If the
+       project doesn't exist, call `create_project`.
+
+    2. Call `list_types` and `list_statuses` for the resolved project. Map
+       the "Task"/"Bug"/"Feature"/"Epic" language to the project's actual
        type names. Do not assume IDs.
-    3. For each ticket you intend to create, call `list_work_packages` with a
-       `subject` filter matching the proposed subject. If a ticket with the
-       same subject already exists, **skip it** and report it as
-       `skipped_existing` rather than creating a duplicate.
-    4. Call `create_work_package` for each remaining ticket with **only** the
-       fields listed below. Do not invent additional fields — `notes`,
-       `comment`, `labels`, and similar keys are not in the schema and will be
-       rejected with `extra_forbidden`.
-       - `subject`: one line, imperative mood, under 80 characters
-       - `description`: a short context paragraph followed by a markdown
-         `- [ ]` acceptance-criteria checklist
-       - `type`: the resolved type id or name
-       - `priority`: only set if the requirement implies urgency
-       - `parent_id`: set only if the ticket is a subtask of another ticket
-         created in this same run
-    5. After all calls, output **only** a JSON object with this exact shape:
+
+    3. **Resolve or create the THREE parent epics (idempotent).**
+       - Call `list_work_packages` filtered by subject `Backend Implementation`.
+         If a ticket with that exact subject exists, capture its `id` as
+         `backend_epic_id`; otherwise create it with type `Epic` (or `Task`
+         if `Epic` is unavailable), subject `Backend Implementation`, and a
+         short description noting it is the parent for backend work packages.
+       - Repeat for `Frontend Implementation` → `frontend_epic_id`.
+         **Create it only if the UX package is present.**
+       - Repeat for `Mobile Implementation` → `mobile_epic_id`.
+         **Create it only if the UX package is present** (same gate as
+         frontend).
+
+    4. **Decompose the architecture into backend tickets.** For each proposed
+       ticket:
+       - Call `list_work_packages` with a `subject` filter matching the
+         proposed subject. If a ticket with the same subject already exists,
+         **skip it** and record it under `skipped_existing` with `team: "backend"`.
+       - Otherwise call `create_work_package` with:
+         - `subject`: `[Backend] <imperative one-line summary>` (under 80 chars)
+         - `description`: first line `Implements: REQ-003, REQ-007`,
+           second line `Team: backend`, a blank line, a short context
+           paragraph, then a markdown `- [ ]` acceptance-criteria checklist.
+         - `type`: resolved type id or name
+         - `priority`: only if the requirement implies urgency
+         - `parent_id`: `backend_epic_id`
+
+    5. **Decompose the UX package into frontend AND mobile tickets.**
+
+       The UX handoff is the shared source of truth for BOTH crews. If the
+       handoff index or a screen spec declares the package web-only /
+       mobile-incompatible, do not create mobile tickets — put each
+       would-be mobile ticket in `failed[]` with
+       `"error": "UX handoff declared web-only"`.
+
+       Otherwise, for each screen in `ux/02-screen-inventory.md`, AND for
+       each shared-infrastructure item named by `ux/99-handoff-index.md`:
+
+       **5a. Frontend ticket** — subject
+       `[Frontend] <imperative one-line summary>` (< 80 chars).
+       - Call `list_work_packages` with a `subject` filter matching that
+         subject. If one exists, skip and record under `skipped_existing`
+         with `team: "frontend"` and `screen: "<route or shared/<name>>"`.
+       - Otherwise call `create_work_package` with:
+         - `subject`: the prefixed subject above
+         - `description`:
+             * line 1: `Implements: REQ-003, REQ-007` (from the screen's
+               `req_id` column in `02-screen-inventory.md`; for shared infra
+               tickets use the req_ids the handoff index attaches to that item)
+             * line 2: `Team: frontend`
+             * line 3: `Screen: <route> (ux/07-screens/<screen>.md)` for
+               screen tickets, or
+               `Screen: shared/<Name> (ux/05-components/<group>.md)` for
+               shared-infra tickets
+             * blank line, short context paragraph
+             * markdown `- [ ]` acceptance-criteria checklist derived from
+               the screen spec's data-binding table, component composition,
+               and accessibility annotations
+         - `type`: resolved type id or name
+         - `priority`: only if the requirement implies urgency
+         - `parent_id`: `frontend_epic_id`
+
+       **5b. Mobile ticket** — subject
+       `[Mobile] <imperative one-line summary>` (< 80 chars). The imperative
+       phrasing should match the frontend ticket's phrasing so the two crews
+       can be tracked in parallel (e.g. frontend `[Frontend] Implement
+       Dashboard screen` pairs with mobile `[Mobile] Implement Dashboard
+       screen`).
+       - Call `list_work_packages` with a `subject` filter matching that
+         subject. If one exists, skip and record under `skipped_existing`
+         with `team: "mobile"` and `screen: "<route or shared/<name>>"`.
+       - Otherwise call `create_work_package` with:
+         - `subject`: the prefixed subject above
+         - `description`:
+             * line 1: `Implements: REQ-003, REQ-007` — identical to the
+               frontend ticket's line 1
+             * line 2: `Team: mobile`
+             * line 3: `Screen: <route> (ux/07-screens/<screen>.md)` or
+               `Screen: shared/<Name> (ux/05-components/<group>.md)` —
+               **identical to the frontend ticket's Screen line**
+             * blank line, short context paragraph
+             * markdown `- [ ]` acceptance-criteria checklist:
+                 - Start from the same criteria as the frontend ticket.
+                 - If the screen spec or component brief contains
+                   mobile-specific annotations (a `Mobile considerations`
+                   section, a sibling `*.mobile.md`, or inline `Mobile:`
+                   callouts), REFINE the checklist with those annotations
+                   (e.g. touch targets ≥ 44pt, safe-area insets, native
+                   navigation shell, offline/gesture behaviour).
+                 - If no mobile-specific annotations exist, use the same
+                   acceptance criteria as the frontend ticket, re-skinned
+                   for the mobile stack.
+         - `type`: resolved type id or name
+         - `priority`: only if the requirement implies urgency
+         - `parent_id`: `mobile_epic_id`
+
+    6. **Do not invent work.** Every ticket must trace to a line in the
+       architecture/requirements (backend) OR to a screen in
+       `ux/02-screen-inventory.md` / a shared-infrastructure item in
+       `ux/99-handoff-index.md` (frontend and mobile). If a ticket cannot
+       be mapped to at least one `req_id`, do not create it — put it in
+       `failed[]` with `"error": "no traceable requirement"`.
+
+    7. **Schema discipline.** Only `subject`, `description`, `type`,
+       `priority`, and `parent_id` are allowed on `create_work_package`.
+       `notes`, `comment`, `labels`, and any other key are rejected with
+       `extra_forbidden` and must not be sent.
+
+    8. After all calls, output **only** a JSON object with this exact shape:
 
     ```json
     {
       "created": [
-        {"id": 1234, "subject": "Add OrderCreated event to order-service", "type": "Task"}
+        {"id": 1234, "subject": "[Backend] Add OrderCreated event to order-service", "type": "Task", "team": "backend"},
+        {"id": 1235, "subject": "[Frontend] Implement Dashboard screen", "type": "Task", "team": "frontend", "screen": "/dashboard"},
+        {"id": 1236, "subject": "[Mobile] Implement Dashboard screen", "type": "Task", "team": "mobile", "screen": "/dashboard"}
       ],
       "skipped_existing": [
-        {"id": 4821, "subject": "Checkout fails on expired coupon codes"}
+        {"id": 4821, "subject": "[Backend] Checkout fails on expired coupon codes", "team": "backend"},
+        {"id": 4822, "subject": "[Mobile] Implement Dashboard screen", "team": "mobile", "screen": "/dashboard"}
       ],
       "failed": [
-        {"subject": "...", "error": "..."}
-      ]
+        {"subject": "[Mobile] Implement Legacy Reports screen", "error": "UX handoff declared web-only"}
+      ],
+      "req_ids": ["REQ-001", "REQ-002", "REQ-003"]
     }
     ```
 
-    Do not include any prose before or after the JSON. Every ticket must be
-    traceable to a line in the architecture or the requirements — do not invent
-    work.
+    9. Write the JSON file to `{base_path}/reports/openproject_tickets.json`
 
-    **Every ticket's description must begin with a traceability line:**
-    ```
-    Implements: REQ-003, REQ-007
-    ```
-    If you cannot map a ticket to at least one `req_id`, do not create it —
-    put it in `failed` with `"error": "no traceable requirement"`.
-    
+    - Every entry in `created` and `skipped_existing` includes a `team`
+      field (`"backend"`, `"frontend"`, or `"mobile"`).
+    - Every frontend AND mobile entry includes a `screen` field (the route
+      for screen tickets, or `shared/<Name>` for shared-infra tickets).
+    - `req_ids` lists every unique req_id referenced in `created[].description`
+      across all three teams.
+    - **Do not** include an entry in `failed[]` for the missing-UX case —
+      that is a normal condition, not a failure.
+
+    Do not include any prose before or after the JSON.
   expected_output: >
-    A valid JSON object with `created`, `skipped_existing`, and `failed` arrays.
+    A valid JSON object with `created`, `skipped_existing`, `failed`, and
+    `req_ids` arrays. Every created/skipped entry carries a `team` field
+    ("backend", "frontend", or "mobile"); frontend and mobile entries also
+    carry `screen`.
   agent: engineering_manager

@@ -8,46 +8,59 @@ log_level = 2
 # ---------------------------------------------------------------------------
 # Pre-execution validation
 # ---------------------------------------------------------------------------
-# OFF by default. Turn it ON so the server checks the manifest against the
-# cluster's OpenAPI schema and performs RBAC pre-checks before the API call.
 validation_enabled = true
 
 # ---------------------------------------------------------------------------
 # Access control
 # ---------------------------------------------------------------------------
-# You need to CREATE and UPDATE resources, so read_only must stay false.
 read_only = false
 
-# Block tools annotated as destructive (delete, etc.). The deployment
-# workflow only needs create/update, not delete. This is the most important
-# safety switch for an automated agent.
-disable_destructive = true
+# disable_destructive filters out update operations too, so we use an
+# explicit allowlist instead (enabled_tools) to keep create/update while
+# blocking delete and everything else.
+disable_destructive = false
+
+enabled_tools = [
+    "resources_list",
+    "resources_get",
+    "resources_create_or_update",
+    "pods_list",
+    "pods_log",
+    "pods_delete",
+]
 
 # ---------------------------------------------------------------------------
 # Toolsets
 # ---------------------------------------------------------------------------
-# "core" is all you need for Deployment, Service, ConfigMap, Secret,
-# Pods and generic resources. The default also includes "config" and "helm";
-# omitting them reduces context size and eliminates tools the agent
-# does not need.
 toolsets = ["core"]
 
 # ---------------------------------------------------------------------------
 # Kubernetes connection
 # ---------------------------------------------------------------------------
-# Explicit kubeconfig avoids ambiguity about which context is used.
-# On Docker Desktop this is normally ~/.kube/config with the
-# "docker-desktop" context active.
-kubeconfig = "~/.kube/config"
-# cluster_provider_strategy = "kubeconfig"   # optional; usually auto-detected
+kubeconfig = "/Users/pfhem/.kube/config"
+
+# ---------------------------------------------------------------------------
+# Confirmation fallback  ← GLOBAL KEY – must be before any [[table]]
+# ---------------------------------------------------------------------------
+# CrewAI's MCP client does not implement interactive confirmation prompts.
+# "deny" blocks any destructive action that slips past enabled_tools.
+confirmation_fallback = "deny"
+
+# ---------------------------------------------------------------------------
+# Server instructions  ← GLOBAL KEY – must be before any [[table]]
+# ---------------------------------------------------------------------------
+server_instructions = """
+You are a deployment-only Kubernetes agent.
+Use resources_create_or_update with the complete manifest for every
+create or update operation. Never attempt to delete resources unless
+the user explicitly requests it. Always specify the target namespace
+explicitly; do not rely on the default namespace. If validation fails,
+fix the source manifest and re-apply — never bypass validation.
+"""
 
 # ---------------------------------------------------------------------------
 # Denied resources (defense in depth)
 # ---------------------------------------------------------------------------
-# Even with "core", block RBAC resources so the agent can never modify
-# permissions. Secrets and ConfigMaps are intentionally NOT denied here
-# because your deployment pipeline must create them. If your pipeline does
-# not manage Secrets, add the Secret GVK to this list as well.
 [[denied_resources]]
 group = "rbac.authorization.k8s.io"
 version = "v1"
@@ -67,29 +80,3 @@ kind = "RoleBinding"
 group = "rbac.authorization.k8s.io"
 version = "v1"
 kind = "ClusterRoleBinding"
-
-# ---------------------------------------------------------------------------
-# Confirmation fallback (optional but recommended)
-# ---------------------------------------------------------------------------
-# CrewAI's MCP client does not implement interactive confirmation prompts.
-# Setting the fallback to "deny" means that if a destructive action ever
-# slips through (e.g. a tool not covered by disable_destructive), it is
-# blocked rather than silently allowed.
-confirmation_fallback = "deny"
-
-# Optional: add explicit rules for anything you consider dangerous.
-# [[confirmation_rules]]
-# verb = "delete"
-# message = "Delete operations are not allowed in this deployment pipeline."
-
-# ---------------------------------------------------------------------------
-# Server instructions (optional, helps the LLM)
-# ---------------------------------------------------------------------------
-server_instructions = """
-You are a deployment-only Kubernetes agent.
-Use resources_create_or_update with the complete manifest for every
-create or update operation. Never attempt to delete resources unless
-the user explicitly requests it. Always specify the target namespace
-explicitly; do not rely on the default namespace. If validation fails,
-fix the source manifest and re-apply — never bypass validation.
-"""

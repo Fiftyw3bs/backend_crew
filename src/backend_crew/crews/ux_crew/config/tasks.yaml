@@ -1,0 +1,185 @@
+ux_foundation_task:
+  description: >
+    Read the approved PRD at `{base_path}/reports/requirements.md` and the architecture document at
+    `{base_path}/reports/architecture.md`. Every screen you define must trace to a `req_id`
+    in the PRD. Every data dependency must trace to a component, endpoint,
+    or event in the architecture document.
+
+    Produce the following files under `{base_path}/ux/`:
+
+    1. `00-design-brief.md` — design principles, visual thesis, brand direction,
+       platform strategy (web-first, mobile-first, or parity), and explicit
+       non-goals. Reference relevant req_ids.
+    2. `01-user-flows.md` — Mermaid flowcharts for every primary user journey.
+       Each flow node must name the screen it lands on.
+    3. `02-screen-inventory.md` — a table with: screen name, route (web) /
+       navigation path (mobile), platforms (web / iOS / Android), purpose,
+       entry points, and req_id traceability.
+    4. `03-api-screen-map.md` — the critical artifact. For every screen, list
+       the exact backend dependencies: REST endpoints (method + path), GraphQL
+       operations, or domain events (name + publisher). If a screen needs data
+       the architecture does not expose, flag it as an ARCHITECTURE GAP with a
+       proposed endpoint or event.
+    
+    Do not invent backend capabilities. If the architecture lacks a data source
+    a screen needs, document the gap explicitly instead of designing around it.
+
+    Save every file with the FileWriterTool at the exact paths above.
+    
+    **git commit** via `mcp-server-git`.
+  expected_output: >
+    Four Markdown files under `{base_path}/ux/`:
+    00-design-brief.md, 01-user-flows.md, 02-screen-inventory.md, and
+    03-api-screen-map.md, where every screen in the inventory appears in the
+    API map and every row in the API map references a real architecture
+    component or event.
+  agent: ux_lead
+
+design_tokens_task:
+  description: >
+    Produce ONLY `{base_path}/ux/04-design-tokens.json` in this task.
+    Do not write any other artifact here.
+
+    Read `{base_path}/ux/00-design-brief.md` and
+    `{base_path}/ux/02-screen-inventory.md` once each.
+
+    Write `{base_path}/ux/04-design-tokens.json` with FileWriterTool.
+
+    **git commit** via `mcp-server-git`.
+
+    Requirements:
+    - DTCG-compliant: every token has `$value`, `$type`, `$description`.
+      Use alias syntax (`{group.token}`) for references.
+    - Three tiers:
+        primitive  → raw values only
+        semantic   → aliases to primitives, with light and dark theme overrides
+        component  → aliases to SEMANTIC tokens ONLY, never primitives
+    - Cover: color, typography, spacing, radius, shadow, motion, breakpoints.
+    - Include light and dark semantic theme overrides.
+    - A component token that aliases a primitive directly is a hard failure.
+
+    **Freeze checklist (perform once, then stop verifying):**
+    - [ ] 04-design-tokens.json written via FileWriterTool
+    - [ ] `freeze_file` called with the token file path
+    - [ ] `task_complete` called with task_name="design_tokens_task"
+    - [ ] Emit a one-line manifest naming the path you wrote
+
+    Do not read the file back. Do not summarize the token contents. The next
+    task reads it — that is the verification.
+  expected_output: >
+    `{base_path}/ux/04-design-tokens.json` exists, is DTCG-compliant,
+    three-tier, with light and dark semantic overrides. `freeze_file` and
+    `task_complete` were called. Final message is a single line naming the
+    path written.
+  agent: design_system_engineer
+
+design_system_artifacts_task:
+  description: >
+    Read `{base_path}/ux/04-design-tokens.json` ONCE and retain its full
+    content in your working memory for the rest of this task. Every artifact
+    below references tokens from that cached content — do NOT read the token
+    file again. It is frozen; a guardrail verifies its hash is unchanged.
+
+    Also read `{base_path}/ux/00-design-brief.md` and
+    `{base_path}/ux/02-screen-inventory.md` once each.
+
+    Produce, in this exact order, with FileWriterTool:
+
+    1. `{base_path}/ux/06-platform-mapping.md`
+       Explicit mapping from the cached token set to platform outputs:
+       CSS custom properties, Tailwind config keys, React Native theme object,
+       Flutter ThemeData keys. Document web/native divergences explicitly
+       (hover has no native equivalent; iOS uses `contentShape` for touch
+       targets; Android uses Material ripple).
+
+    2. `{base_path}/ux/06a-breakpoints.md`
+       Responsive breakpoints with layout behavior per breakpoint and per
+       platform. Reference breakpoint tokens from the cached token file.
+
+    3. `{base_path}/ux/05-components/*.md` — 8–15 component briefs.
+       Write these LAST so the cached token content is freshest.
+       Each brief must contain: variants, sizes (44px mobile touch floor
+       explicitly enforced), all interaction states (rest, hover,
+       active/press, focus-visible, disabled, loading, error), tokens
+       consumed (explicit allowlist of exact token paths from the cached
+       token file), a short example snippet, and accessibility notes.
+
+    **4. git commit** via `mcp-server-git`.
+
+    Do NOT modify `{base_path}/ux/04-design-tokens.json`.
+
+    **Completion checklist (perform once, then stop verifying):**
+    - [ ] 06-platform-mapping.md written
+    - [ ] 06a-breakpoints.md written
+    - [ ] 8–15 files under 05-components/ written
+    - [ ] `task_complete` called with task_name="design_system_artifacts_task"
+    - [ ] Emit the JSON manifest described in expected_output
+
+    Do not read any file to compose the manifest. Do not summarize the token
+    contents in your final message — the manifest is the message.
+  expected_output: >
+    `06-platform-mapping.md`, `06a-breakpoints.md`, and 8–15 files under
+    `05-components/`. Final message MUST be a valid JSON object matching
+    DesignSystemOutput:
+      { "artifacts": ["ux/06-platform-mapping.md",
+                      "ux/06a-breakpoints.md",
+                      "ux/05-components/<name>.md", ...],
+        "frozen_acknowledged": true }
+    No prose outside the JSON. `04-design-tokens.json` unchanged.
+    `task_complete` was called.
+  agent: design_system_engineer
+
+screen_specs_task:
+  description: >
+    Read the screen inventory (`ux/02-screen-inventory.md`), the API map
+    (`ux/03-api-screen-map.md`), and the token file (`ux/04-design-tokens.json`)
+    from disk. Write one spec per screen under `{base_path}/ux/07-screens/`.
+
+    **git commit** via `mcp-server-git`.
+
+    Each screen spec must contain:
+    - Screen name, route/navigation path, and target platforms
+    - Purpose and success metric (traceable to a req_id)
+    - ASCII layout wireframe per breakpoint (mobile / tablet / desktop)
+    - Component composition (referencing component groups from `05-components/`)
+    - **Data binding table**: UI field → API endpoint or event → response
+      shape, including loading, empty, error, and partial-failure states
+    - Interaction and motion specs
+    - Platform-specific deviations (web vs iOS vs Android)
+    - Accessibility annotations: accessible name, role, focus order, keyboard
+      behavior, and announcement strategy for dynamic updates
+
+    If a screen has no backend dependency (static content), state that
+    explicitly rather than omitting the table.
+  expected_output: >
+    One Markdown file per screen under `ux/07-screens/`. Every screen spec
+    contains a layout wireframe, a data-binding table with loading/empty/error
+    states, platform deviations, and accessibility annotations.
+  agent: ux_lead
+
+handoff_qa_task:
+  description: >
+    Audit the complete UX package in `{base_path}/ux/` and produce the
+    final developer entry point.
+
+    1. Verify every screen in `02-screen-inventory.md` has a corresponding
+       spec file in `07-screens/` and a row in `03-api-screen-map.md`. Report
+       any mismatch as a blocking finding.
+    2. Verify every component in `05-components/` references only tokens
+       defined in `04-design-tokens.json`. Report undefined token references.
+    3. Audit against **WCAG 2.2 AA**: contrast, focus visibility, target size,
+       reflow, and accessible names. Write findings and required fixes to
+       `08-accessibility.md`.
+    4. Write `99-handoff-index.md` — the single entry point for frontend
+       developers. It must link to every artifact, state the reading order,
+       list open questions, and map each screen to its owning team (web vs
+       mobile).
+    **5. git commit** via `mcp-server-git`.
+
+    Then output the structured JSON summary defined by the schema.
+  expected_output: >
+    1. `08-accessibility.md` with a WCAG 2.2 AA audit and blocking fixes.
+    2. `99-handoff-index.md` as the developer entry point with artifact links,
+       reading order, and open questions.
+    3. A valid JSON object matching the UXDesignOutput schema.
+  agent: design_qa

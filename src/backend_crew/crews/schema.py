@@ -189,17 +189,6 @@ class LintFixReport(BaseModel):
     iterations: int
 
 
-class VerifyFixReport(BaseModel):
-    passed: bool
-    tests_run: int = 0
-    tests_fixed: List[str] = Field(default_factory=list)
-    remaining_failures: List[str] = Field(default_factory=list)
-    env_vars_required: List[str] = Field(default_factory=list)
-    browser_strategy: Optional[str] = None  # "playwright" | "puppeteer" | "curl+jsdom"
-    modified_files: List[str] = Field(default_factory=list)
-    iterations: int = 0
-
-
 # ---------------------------------------------------------------------------
 # Frontend-specific implementation schema
 # ---------------------------------------------------------------------------
@@ -245,24 +234,99 @@ class FrontendImplementation(BaseModel):
 
 
 class BuildFixReport(BaseModel):
+    # ---- existing ----
     passed: bool
-    package_manager: Optional[str] = None
-    build_command: Optional[str] = None
-    orchestrator: Optional[str] = None
-    workspace_layout: Optional[str] = None
+    package_manager: str
+    build_command: str
+    orchestrator: str
+    workspace_layout: str
     build_errors_fixed: List[str] = Field(default_factory=list)
     remaining_build_errors: List[str] = Field(default_factory=list)
     modified_files: List[str] = Field(default_factory=list)
     iterations: int = 0
-    implementation: Optional[FrontendImplementation] = None
-    tsconfig_fix_report: Optional[PackageFixReport] = None
-    package_fix_report: Optional[PackageFixReport] = None
+    # ---- new for RN ----
+    framework: Optional[Literal["expo", "bare", "web", "node", "nestjs"]] = None
+    expo_sdk_version: Optional[str] = None
+    platforms_built: List[str] = Field(default_factory=list)
+    platforms_failed: List[str] = Field(default_factory=list)
+    native_binary_build: Optional[str] = None   # "out-of-scope" for RN
 
 
+class VerifyFixReport(BaseModel):
+    # ---- existing ----
+    passed: bool
+    tests_run: int = 0
+    tests_fixed: List[str] = Field(default_factory=list)
+    remaining_failures: List[str] = Field(default_factory=list)
+    ux_conformance_passed: bool = True
+    ux_conformance_fixed: List[str] = Field(default_factory=list)
+    ux_conformance_failures: List[dict] = Field(default_factory=list)
+    env_vars_required: List[str] = Field(default_factory=list)
+    browser_strategy: Optional[str] = None      # kept for web back-compat
+    modified_files: List[str] = Field(default_factory=list)
+    iterations: int = 0
+    note: Optional[str] = None
+    # ---- new for RN ----
+    verify_strategy: Literal[
+        "playwright", "puppeteer", "curl+jsdom",
+        "device+native", "jest+bundle-server",
+        "none",
+    ] = "none"
+    device_id: Optional[str] = None
+    device_platform: Optional[Literal["ios", "android"]] = None
+    device_model: Optional[str] = None
+    app_launched: Optional[bool] = None
+    screens_visited: List[str] = Field(default_factory=list)
+    screens_failed: List[str] = Field(default_factory=list)
+    elements_interacted: int = 0
+    console_errors: List[str] = Field(default_factory=list)
+    crash_reports: List[dict] = Field(default_factory=list)
+    screenshots_saved: List[str] = Field(default_factory=list)
+    jest_tests_run: Optional[int] = None
+    jest_tests_passed: Optional[int] = None
+    bundle_urls_checked: List[str] = Field(default_factory=list)
 
 # ---------------------------------------------------------------------------
 # React Native-specific models
 # ---------------------------------------------------------------------------
+class UXScreenRef(BaseModel):
+    name: str
+    route: str
+    platforms: List[str]
+    spec_file: str
+    component_groups: List[str] = Field(default_factory=list)
+    api_endpoints: List[str] = Field(default_factory=list)
+    events: List[str] = Field(default_factory=list)
+
+
+class UXComponentRef(BaseModel):
+    name: str
+    spec_file: str
+    variants: List[str] = Field(default_factory=list)
+
+
+class UXReadStep(BaseModel):
+    step: int
+    file: str
+    why: str
+
+
+class UXManifest(BaseModel):
+    workspace_layout: Literal["monorepo", "single"]
+    rn_app_root: str
+    ux_present: bool
+    rn_app_root_initialized: bool
+    handoff_index: Optional[str] = None
+    design_brief: Optional[str] = None
+    tokens_file: Optional[str] = None
+    platform_mapping: Optional[str] = None
+    breakpoints: Optional[str] = None
+    api_screen_map: Optional[str] = None
+    accessibility: Optional[str] = None
+    screens: List[UXScreenRef] = Field(default_factory=list)
+    component_groups: List[UXComponentRef] = Field(default_factory=list)
+    read_order: List[UXReadStep] = Field(default_factory=list)
+
 class ScreenRef(BaseModel):
     name: str
     path: str
@@ -308,6 +372,9 @@ class ReactNativeImplementation(BaseModel):
     permissions: List[PermissionRef] = Field(default_factory=list)
     dependencies: List[Dict[str, str]] = Field(default_factory=list)
     env_vars_required: List[str] = Field(default_factory=list)
+    workspace_layout: Literal["monorepo", "single"] = "single"
+    rn_app_root: str = "."
+    ux_manifest_used: bool = False
 
 
 class RNBuildFixReport(BaseModel):
@@ -430,7 +497,6 @@ class ScreenSpec(BaseModel):
     )
     components: List[str]
 
-
 class UXDesignOutput(BaseModel):
     title: str
     overview: str
@@ -445,6 +511,18 @@ class UXDesignOutput(BaseModel):
     decisions: List[str] = []
 
 
+class ArtifactProduced(BaseModel):
+    path: str
+    kind: Literal["tokens", "component_brief", "platform_mapping", "breakpoints"]
+    bytes: int
+
+class DesignSystemOutput(BaseModel):
+    artifacts: List[ArtifactProduced] = Field(min_length=1)
+    token_file_path: str            # "ux/04-design-tokens.json"
+    component_groups: List[str]     # e.g. ["button", "input", "card"]
+    platform_mapping_path: str      # "ux/06-platform-mapping.md"
+    breakpoints_path: str           # "ux/06a-breakpoints.md"
+    frozen_acknowledged: bool       # true — confirms the token file was not modified after write
 # ============================================================================
 # Frontend developer models
 # ============================================================================
@@ -520,16 +598,143 @@ class UXConformanceFailure(BaseModel):
     file: Optional[str] = None
     issue: Optional[str] = None
 
-class VerifyFixReport(BaseModel):
+class ModuleResolved(BaseModel):
+    module: str
+    version: str
+    source: Literal["registry", "local-path"]
+    workspace: str = "."   # "." for single-project repos
+
+class PeerDepFix(BaseModel):
+    package: str
+    moved_from: str
+    moved_to: str          # "peerDependencies" | "overrides" | "resolutions"
+    version_range: str
+
+
+class TypecheckFixReport(BaseModel):
     passed: bool
-    tests_run: int = 0
-    tests_fixed: List[str] = []
-    remaining_failures: List[str] = []
-    env_vars_required: List[str] = []
-    browser_strategy: Optional[str] = None
+    language_errors_fixed: List[str] = []
+    remaining_language_errors: List[str] = []
+    modules_resolved: List[ModuleResolved] = []
+    remaining_module_errors: List[str] = []
     modified_files: List[str] = []
     iterations: int = 0
-    # NEW:
-    ux_conformance_passed: bool = True
-    ux_conformance_fixed: List[str] = []
-    ux_conformance_failures: List[UXConformanceFailure] = []
+    peer_dep_fixes: List[PeerDepFix] = Field(default_factory=list)
+    duplicate_react_instances: int = 0
+
+
+class CleanupReport(BaseModel):
+    stopped: bool = False
+    container_id: Optional[str] = None
+    note: str = ""
+
+from typing import Literal
+
+
+class CollectedTscError(BaseModel):
+    file: str
+    line: int
+    column: int
+    code: str                                   # e.g. "TS2322"
+    message: str
+    bucket: Literal["language", "module"]
+
+class WorkspaceTscErrors(BaseModel):
+    workspace: str                              # "" for single-project
+    tsconfig: str
+    command: str                                # exact command to re-run for verify
+    exit_code: int
+    files_checked: bool                         # was there a "Files:" line?
+    error_count: int
+    errors: list[CollectedTscError]
+    missing_modules: list[str]                  # distinct TS2307 / TS2792 targets
+
+class TypecheckCollectReport(BaseModel):
+    strategy: Literal["single", "solution-refs", "per-workspace"]
+    package_manager: str
+    workspaces: list[WorkspaceTscErrors]
+    total_errors: int
+    duplicate_react_instances: int = 0
+    note: str | None = None
+
+class CollectedLintError(BaseModel):
+    file: str
+    line: int = 0
+    column: int = 0
+    rule_id: str | None = None
+    severity: Literal["error", "warning"] = "error"
+    message: str
+    category: Literal[
+        "react-native", "react", "jsx-a11y",
+        "typescript", "formatting", "other",
+    ] = "other"
+
+
+class WorkspaceLintErrors(BaseModel):
+    workspace: str                                # "" or "." for root-only strategy
+    eslint_command: str                           # exact command the fixer re-runs
+    prettier_command: str | None = None
+    config_location: Literal["root", "per-workspace", "none"]
+    error_count: int
+    warning_count: int = 0
+    errors: list[CollectedLintError] = []
+
+
+class LintCollectReport(BaseModel):
+    strategy: Literal["root", "per-workspace"]
+    package_manager: str
+    workspaces: list[WorkspaceLintErrors]
+    total_errors: int
+    total_warnings: int = 0
+    bootstrap_needed: bool = False
+    bootstrap_required_plugins: list[str] = []
+    note: str | None = None
+
+class CollectedBuildError(BaseModel):
+    file: str | None = None
+    line: int | None = None
+    column: int | None = None
+    code: str | None = None              # e.g. "TS2322" or bundler code
+    message: str
+    category: Literal[
+        "build-config",          # turbo.json / nx.json / vite.config / tsconfig project refs
+        "bundler",               # webpack/rollup/swc/esbuild/tsup failures
+        "module-resolution",     # "Cannot find module" (workspace or npm)
+        "typescript",            # TS2xxx — belongs to typecheck_fix_task
+        "asset",                 # missing file, bad glob, image/font resolution
+        "other",
+    ] = "other"
+    owner: Literal[
+        "workspace-fixer",       # this error is fixable by the owning workspace's fixer
+        "aggregate",             # root config / shared package — aggregate task owns
+        "typecheck",             # should not reach build_fixer — typecheck stage was wrong
+        "skip",                  # informational (warnings, deprecation)
+    ] = "workspace-fixer"
+    log_line: int | None = None          # line number in reports/build-logs/<ws>.log
+
+
+class WorkspaceBuildErrors(BaseModel):
+    workspace: str
+    build_command: str
+    exit_code: int
+    output_dir_nonempty: bool            # green exit + empty dist is a failure
+    error_count: int
+    errors: list[CollectedBuildError] = []
+    cascaded_from: list[str] = []        # failed ancestors this ws depends on
+    orchestrator: str = "none"
+    log_path: str | None = None          # reports/build-logs/<ws>.log
+
+
+class BuildCollectReport(BaseModel):
+    strategy: Literal["single", "orchestrator", "per-workspace"]
+    package_manager: str
+    orchestrator: Literal[
+        "npm-scripts", "turbo", "nx", "lerna",
+        "pnpm-recursive", "yarn-workspaces", "bun-filter", "none"
+    ]
+    workspaces: list[WorkspaceBuildErrors]
+    total_errors: int
+    topological_order: list[str]         # leaves first — order for sequential fixers
+    shared_root_causes: list[str] = []   # e.g. "turbo.json syntax error", "root tsconfig"
+    note: str | None = None
+    orchestrator_cmd: str | None = None

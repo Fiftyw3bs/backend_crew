@@ -36,6 +36,7 @@ DEVELOPER_TOOLS = [
     "get_work_package",
     "update_work_package",
     "add_work_package_comment",
+    "list_work_package_activities",
     "list_work_packages",
 ]
 

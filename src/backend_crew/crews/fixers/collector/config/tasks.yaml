@@ -1,0 +1,441 @@
+
+lint_collect_task:
+  description: >
+    Collect ESLint + Prettier issues across the project.
+
+    Step 1 — fresh sandbox + bootstrap.
+      - ALWAYS call `sandbox_initialize` with
+        `timbru31/node-alpine-git:latest` and `copy_project` the host
+        project at `{base_path}` in. Do NOT reuse an existing sandbox —
+        the fixer may have changed files on the host since the last
+        collect, and the sandbox must reflect the current host state.
+      - Verify with `ls -la /tmp/{project_name}`.
+      - Do NOT write `container_id.txt` — the sandbox is per-run and
+        stopped by you at the end of this task.
+
+      - Run the `recon` skill and write `{base_path}/reports/recon.json`
+        (copy back to host).
+      - Extend `recon.json` with `project_kinds[]` and
+        `project_type_per_workspace{}` per the canonical rules
+        (backend-implementation-report.md → backend;
+        frontend-implementation-report.md → web;
+        mobile-implementation-report.md or react-native/expo deps → rn;
+        per workspace: react-native takes precedence over react;
+        @nestjs/core → nestjs; react + *.tsx → react; otherwise
+        node-ts). Copy back.
+      - Run the `install` skill (idempotent via
+        `recon.json#installed`).
+      - If `recon.json#lint_config_location == none`, run the lint
+        bootstrap: install the per-kind plugin set (union across detected
+        kinds; RN workspaces NEVER get jsx-a11y), write
+        `eslint.config.mjs` (v9) or `.eslintrc.json` (v8) with
+        per-workspace `files` globs, write `.prettierrc.json` if no
+        config exists, and add `lint` / `format:check` scripts to root
+        package.json. Record every bootstrap artifact with a
+        `BOOTSTRAP:` prefix in the report note.
+
+    Step 2a — auto-fix (deterministic, YOU run it).
+      - Root config (or bootstrap wrote a root config): once from root —
+        `npx eslint . --fix > /tmp/eslint-fix.txt 2>&1` and
+        `npx prettier --write . > /tmp/prettier-fix.txt 2>&1`.
+      - Per-workspace configs: for each ws in
+        `recon.json#workspace_dirs[]` — `npx eslint . --fix` and
+        `npx prettier --write .` inside the ws.
+      - Record what auto-fix did in `pre_fix_results[]`:
+        * `AUTO-FIX: eslint --fix resolved <N> errors`
+        * `AUTO-FIX: prettier --write formatted <N> files`
+      - Record every file touched (bootstrap config + auto-fix) in
+        `modified_files[]`. Prefer `git diff --name-only` inside the
+        sandbox; if git is unavailable track manually.
+
+    Step 2b — copy-back (YOU run it).
+      - Copy every file in `modified_files[]` back to the host via
+        `copy_file_from_sandbox` → `{base_path}/<same relative path>`.
+        The pipeline will git-commit these files after you finish.
+      - Also copy any `reports/*.json` produced in the sandbox back to
+        `{base_path}/reports/`.
+
+    Step 2 — collect remaining issues.
+      - If `lint_config_location` is `root` (or bootstrap wrote a root
+        config): run once from the root —
+        `npx eslint . --format json > /tmp/eslint.json 2>&1` and
+        `npx prettier --check . > /tmp/prettier.txt 2>&1`.
+      - If `lint_config_location` is `per-workspace`: for each workspace
+        in `recon.json#workspace_dirs[]`, run `npx eslint .` inside the
+        workspace and `npx prettier --check .` inside the workspace.
+      - Copy the raw logs back to `{base_path}/reports/`.
+
+    Step 3 — report to host.
+      - Parse the ESLint JSON and Prettier output into a flat list of
+        WorkspaceIssue entries. For each issue, populate: `workspace`
+        (longest-prefix match of the file path against
+        `workspace_dirs[]`; `.` for root), `file`, `rule` (ESLint rule
+        id or `prettier`), `message`, `severity` (`error` or `warning`
+        from ESLint; `error` for prettier), `line`, `column`.
+      - Set `workspaces_with_issues` to the sorted unique workspace set
+        of the issues; `workspaces_clean` to `workspace_dirs[]` minus
+        that set.
+      - `passed` = true ONLY if `issues` is empty.
+      - Write the LintCollectReport JSON to
+        `{base_path}/reports/lint-collected.json` via `FileWriterTool`.
+
+    Step 4 — stop the sandbox (MANDATORY, LAST STEP).
+      - Call `sandbox_stop` on the sandbox id you received from
+        `sandbox_initialize`. No other sandbox operations after this.
+      - This is the last step. Do NOT leave the sandbox running — the
+        next collector will initialize its own fresh sandbox.
+
+    **Write to disk, not to your final answer — mandatory.** The
+    CollectReport JSON is written to `{base_path}/reports/lint-collected.json`
+    and validated from disk by a guardrail. Do NOT emit the JSON itself
+    as your final answer. Emit a single line:
+
+        DONE reports/lint-collected.json <N> issues, sandbox stopped
+
+    Do NOT call `FileReadTool` on any `*_collected.json` file you wrote
+    during this task — the data is already in your context.
+  expected_output: >
+    One line: `DONE reports/lint-collected.json <N> issues, sandbox stopped`.
+  agent: lint_collector
+
+
+typecheck_collect_task:
+  description: >
+    Collect TypeScript compiler errors across the project.
+
+    Step 0 — fresh sandbox.
+      - ALWAYS call `sandbox_initialize` with `timbru31/node-alpine-git:latest`
+        and `copy_project` the host project at `{base_path}` in. Do NOT reuse
+        an existing sandbox. Do NOT write `container_id.txt`.
+      - Verify with `ls -la /tmp/{project_name}`.
+      - Run the `recon` skill INSIDE THIS SANDBOX. Do NOT copy
+        `reports/recon.json` from host — the host copy is stale (written by a
+        previous collect, before the last fixer pass) and its `installed`
+        flag reflects a *previous* sandbox's `node_modules`, not this one's
+        (which is empty after `copy_project`).
+      - Run `install` if `recon.json#installed` is false. In practice this is
+        always false in a fresh sandbox, so expect to install.
+      - Copy the fresh `recon.json` back to host
+        (`{base_path}/reports/recon.json`) so it's up to date for the next
+        collector and for the fixer's audit trail.
+      - Read `is_monorepo`, `workspace_layout`, `workspace_dirs[]`,
+        `package_manager`, `lockfile`, `project_kinds[]`,
+        `project_type_per_workspace{}` from the fresh recon.
+
+    Step 2 — detect strategy and run (inside the sandbox).
+      - If not monorepo OR one workspace, and root `tsconfig.json` exists
+        with no `references[]`: strategy = `single`.
+        Command: `npx tsc --noEmit -p ./tsconfig.json`.
+      - Else if root `tsconfig.json` has non-empty `references[]` and
+        `files: []`: strategy = `solution-refs`.
+        Command: `npx tsc -b --pretty false`.
+      - Else: strategy = `per-workspace`. Command by package manager:
+        pnpm → `pnpm -r exec tsc --noEmit`;
+        yarn → `yarn workspaces foreach -pt exec tsc --noEmit`;
+        npm  → `npm workspaces exec tsc --noEmit` (fallback: loop over
+              `workspace_dirs[]` running `npx tsc --noEmit` inside each);
+        bun  → `bun run --filter '*' typecheck` (fallback: loop).
+        If any workspace defines a `typecheck` script, prefer it.
+      - Write strategy under `recon.json#typecheck` and copy back to
+        host (via `copy_file_from_sandbox`).
+
+    Step 3 — capture + parse.
+      - Capture full stdout/stderr to `/tmp/tsc-output.txt`.
+      - Copy log back to `{base_path}/reports/tsc-output.txt`.
+      - Parse every `path(line,col): error TS<code>: <message>` line.
+      - Attribute each error to a workspace by longest-prefix match of
+        the path against `workspace_dirs[]`. If the path is a root
+        tsconfig (not inside any workspace), set `workspace="."`.
+      - Create a WorkspaceIssue for each error: `workspace`, `file`,
+        `rule=f"TS{code}"`, `message`, `line`, `column`.
+
+    Step 3.5 — resolve related files (improves fixer accuracy).
+
+      - Copy the resolution script into the sandbox once:
+          copy_file(
+            "/Users/pfhem/Documents/projects/agentic/new_crew/backend/src/backend_crew/crews/fixers/collector/ts-resolve-refs.mjs",
+            "/tmp/ts-resolve-refs.mjs"
+          )
+
+      - Write the parsed errors (from Step 3) to /tmp/errors.json in the
+        sandbox. Every entry has: {workspace, file, rule, message, line, column}.
+        If the file is huge, prefer an heredoc over a shell-quoted single line.
+
+      - Run the resolver with `tee` so the JSON lands BOTH in the sandbox file
+        AND in the sandbox_exec result (i.e. in your context):
+
+          sandbox_exec(
+            "node /tmp/ts-resolve-refs.mjs /tmp/project < /tmp/errors.json | tee /tmp/errors-with-refs.json"
+          )
+
+        Check the stderr line:
+          `ts-resolve-refs: N errors; M with related_files; K source files not found`
+        If M == 0 and N > 0, the script is misconfigured — record it in the
+        report note (`note: "ts-resolve-refs: 0 related files resolved"`) and
+        continue. Do NOT fail the task.
+
+      - **Do NOT FileReadTool /tmp/errors-with-refs.json after copy.** The
+        `tee` above put the full JSON in your context. Use that data when
+        building the WorkspaceIssue records in Step 5.
+
+      - Copy to host for the audit trail only:
+          copy_file_from_sandbox(
+            "/tmp/errors-with-refs.json",
+            "{base_path}/reports/tsc-errors-with-refs.json"
+          )
+
+      - When constructing WorkspaceIssue records in Step 5, preserve
+        `related_files` from the resolved output. The script already
+        normalizes `file` AND `related_files` to project-root-relative
+        paths — do not re-normalize.
+
+    Step 4 — false-green guard.
+      - If strategy is `solution-refs` or `per-workspace` AND the log
+        contains no `Files:` line, do NOT set passed=true. Emit a
+        WorkspaceIssue with `workspace="."`, `rule="FALSE_GREEN"`,
+        `message="command inspected no files — strategy downgraded to
+        per-workspace needed"`, `severity="error"`. Populate
+        `workspaces_with_issues=["."]`.
+
+    Step 5 — report to host.
+      - Populate `workspaces_with_issues`, `workspaces_clean`, `strategy`.
+      - `passed` = true ONLY if `issues` is empty.
+      - Write the TypecheckCollectReport JSON to
+        `{base_path}/reports/typecheck-collected.json` via
+        `FileWriterTool`.
+
+    Step 5.5 — clear the resolved-errors file after the report is built.
+      - Only AFTER typecheck-collected.json has been written via
+        FileWriterTool (i.e. its contents are already consumed), empty
+        the resolved-errors list:
+          sandbox_exec("echo '[]' > /tmp/errors-with-refs.json")
+      - Overwrite the host audit file with the empty version:
+          copy_file_from_sandbox(
+            "/tmp/errors-with-refs.json",
+            "{base_path}/reports/tsc-errors-with-refs.json"
+          )
+      - Do NOT re-read the empty file and do NOT use it to rebuild the
+        report — the populated data you need is already in context.
+
+    Step 6 — stop the sandbox (MANDATORY, LAST STEP).
+      - Call `sandbox_stop` on the sandbox id you received from
+        `sandbox_initialize`. No other sandbox operations after this.
+
+    **Write to disk, not to your final answer — mandatory.** The
+    CollectReport JSON is written to `{base_path}/reports/typecheck-collected.json`
+    and validated from disk. Do NOT emit the JSON itself. Emit:
+
+        DONE reports/typecheck-collected.json <N> issues, sandbox stopped
+
+    Do NOT call `FileReadTool` on any `*-collected.json` file you wrote
+    during this task.
+  expected_output: >
+    One line: `DONE reports/typecheck-collected.json <N> issues, sandbox stopped`.
+  agent: typecheck_collector
+
+
+build_collect_task:
+  description: >
+    Collect production-build failures across the project, bootstrapping
+    missing per-workspace build scripts where needed.
+
+    Step 0 — fresh sandbox.
+      - ALWAYS call `sandbox_initialize` with `timbru31/node-alpine-git:latest`
+        and `copy_project` the host project at `{base_path}` in. Do NOT reuse
+        an existing sandbox. Do NOT write `container_id.txt`.
+      - Verify with `ls -la /tmp/{project_name}`.
+      - Run the `recon` skill INSIDE THIS SANDBOX. Do NOT copy
+        `reports/recon.json` from host — the host copy is stale (written by a
+        previous collect, before the last fixer pass) and its `installed`
+        flag reflects a *previous* sandbox's `node_modules`, not this one's
+        (which is empty after `copy_project`).
+      - Run `install` if `recon.json#installed` is false. In practice this is
+        always false in a fresh sandbox, so expect to install.
+      - Copy the fresh `recon.json` back to host
+        (`{base_path}/reports/recon.json`) so it's up to date for the next
+        collector and for the fixer's audit trail.
+      - Read `is_monorepo`, `workspace_layout`, `workspace_dirs[]`,
+        `package_manager`, `lockfile`, `project_kinds[]`,
+        `project_type_per_workspace{}` from the fresh recon.
+
+    Step 1.5 — bootstrap missing build scripts (inside the sandbox).
+      - For each `ws` in `recon.json#workspace_dirs[]`:
+        * Read `<ws>/package.json`. If `scripts.build` is present → skip,
+          record nothing.
+        * If `project_type_per_workspace[ws] == "react-native"` → do NOT
+          add a build script (RN is built by the explicit Expo export /
+          react-native bundle path in Step 3). Add a note entry
+          `BUILD-BOOTSTRAP-SKIP: <ws> (react-native; handled by RN path)`.
+        * Otherwise pick a default per kind (the same table the agent
+          backstory documents):
+            nestjs      → `nest build`
+            node-ts     → `tsc -p tsconfig.json` (or `tsc --noEmit` if no
+                          tsconfig in ws)
+            react       → infer from deps: `next` → `next build`;
+                          `vite` → `vite build`; `react-scripts` →
+                          `react-scripts build`; else
+                          `tsc -p tsconfig.json && vite build`
+            unknown     → if ws has a `tsconfig.json`,
+                          `tsc -p tsconfig.json`; else skip + note.
+        * Write the new `scripts.build` into `<ws>/package.json` **inside
+          the sandbox**. Do NOT touch `dependencies`,
+          `devDependencies`, or any other script.
+        * Append a `BOOTSTRAP: <ws> build="<cmd>"` entry to
+          `pre_build_results[]`.
+        * Append `<ws>/package.json` (project-root-relative) to
+          `modified_files[]`.
+      - Record `pre_build_results[]` and `modified_files[]` in the report.
+      - Never overwrite an existing `scripts.build`.
+
+    Step 2 — detect build command (same as before, inside sandbox).
+      - Prefer root `package.json#scripts.build`.
+      - Else orchestrator build target: `turbo run build`,
+        `nx run-many -t build`, `lerna run build`, `pnpm -r build`,
+        `yarn workspaces foreach -pt run build`, `tsc -b` if root
+        tsconfig has references.
+      - Else per-package `build` scripts (now guaranteed present for
+        non-RN workspaces after Step 1.5).
+      - Append `recon.json#build` = `{orchestrator, build_command,
+        workspace_layout, output_dir}` and copy back to host.
+
+    Step 2.5 — copy-back the bootstrap edits (YOU run it).
+      - For every path in `modified_files[]`, call
+        `copy_file_from_sandbox("<sandbox_path>",
+        "{base_path}/<same relative path>")`.
+        Typically these are `<ws>/package.json` files. If you ran a
+        package-manager command that rewrote a lockfile, include the
+        lockfile in `modified_files[]` and copy it back too.
+      - Also copy any `reports/*.json` produced in the sandbox back to
+        `{base_path}/reports/`.
+      - The pipeline will git-commit these files after you finish.
+
+    Step 3 — RN path (skip if project_kinds does not include "rn").
+      - Determine framework: `expo` if package.json deps has `expo`,
+        else `bare`.
+      - Determine platforms from `mobile-implementation-report.md` or
+        `app.json#expo.platforms`, defaulting to `["ios","android"]`.
+      - Pre-flight for Expo: `npx expo install --check`;
+        if mismatches reported, record them as WorkspaceIssues but DO
+        NOT run `--fix` — the fixer crew owns that. Run `npx expo-doctor`
+        and record issues.
+      - For each platform, run the bundle command:
+        Expo: `npx expo export --platform <p> --output-dir dist`.
+        Bare: `npx react-native bundle --platform=<p> --dev=false
+               --minify=true --entry-file=<entry>
+               --bundle-output=/tmp/main.<p>.bundle
+               --assets-dest=/tmp/assets.<p>`.
+      - Verify output exists and > 100 KB. If it does not, record a
+        WorkspaceIssue with `workspace=<rn_app_root>`, `rule="BUNDLE"`,
+        `message="empty or missing bundle for platform <p>"`.
+      - Record `native_binary_build: "out-of-scope"` in the note.
+
+    Step 4 — run build (inside sandbox).
+      - Run the build command capturing the FULL log to
+        `/tmp/build-output.txt` with trailing `EXIT:<code>`.
+      - Copy to `{base_path}/reports/build-output.txt`.
+      - Parse every error line. Classify:
+        - `TS<code>` (language / module) → record with
+          `rule="TS_FROM_BUILD"`.
+        - Build-specific (orchestrator config, bundler config, export
+          map, missing asset, metro resolver, expo app.json schema,
+          babel plugin, RN duplicate React via `npm ls react --all`) →
+          record with the error text and owning workspace.
+      - Set `passed` = false whenever any issue is recorded, even if
+        EXIT:0.
+
+    Step 5 — report to host.
+      - Populate `package_manager`, `build_command`, `orchestrator`,
+        `workspace_layout`, `workspaces_with_issues`,
+        `workspaces_clean`, `pre_build_results[]`, `modified_files[]`.
+      - Write the BuildCollectReport JSON to
+        `{base_path}/reports/build-collected.json` via `FileWriterTool`.
+
+    Step 6 — stop the sandbox (MANDATORY, LAST STEP).
+      - Call `sandbox_stop`. No other sandbox operations after this.
+
+    **Write to disk, not to your final answer — mandatory.** Emit:
+
+        DONE reports/build-collected.json <N> issues, sandbox stopped
+
+    Do NOT call `FileReadTool` on any `*-collected.json` file you wrote
+    during this task.
+  expected_output: >
+    One line: `DONE reports/build-collected.json <N> issues, sandbox stopped`.
+  agent: build_collector
+
+verify_collect_task:
+  description: >
+    Collect runtime and UX conformance failures across every project kind.
+
+    Step 0 — fresh sandbox.
+      - ALWAYS call `sandbox_initialize` with `timbru31/node-alpine-git:latest`
+        and `copy_project` the host project at `{base_path}` in. Do NOT reuse
+        an existing sandbox. Do NOT write `container_id.txt`.
+      - Verify with `ls -la /tmp/{project_name}`.
+      - Run the `recon` skill INSIDE THIS SANDBOX. Do NOT copy
+        `reports/recon.json` from host — the host copy is stale (written by a
+        previous collect, before the last fixer pass) and its `installed`
+        flag reflects a *previous* sandbox's `node_modules`, not this one's
+        (which is empty after `copy_project`).
+      - Run `install` if `recon.json#installed` is false. In practice this is
+        always false in a fresh sandbox, so expect to install.
+      - Copy the fresh `recon.json` back to host
+        (`{base_path}/reports/recon.json`) so it's up to date for the next
+        collector and for the fixer's audit trail.
+      - Read `is_monorepo`, `workspace_layout`, `workspace_dirs[]`,
+        `package_manager`, `lockfile`, `project_kinds[]`,
+        `project_type_per_workspace{}` from the fresh recon.
+
+    Step 2 — empty-project short-circuit.
+      - If `project_kinds` is empty: write
+        VerifyCollectReport(passed=true, issues=[],
+        workspaces_with_issues=[], workspaces_clean=[],
+        note="no verifiable surface — nothing to run") to
+        `{base_path}/reports/verify-collected.json` via `FileWriterTool`,
+        stop the sandbox, emit:
+        `DONE reports/verify-collected.json 0 issues, sandbox stopped`.
+        Stop here.
+
+    Step 3 — web path (if "web" in project_kinds).
+      - [same browser strategy detection, app start, route sweep,
+        UX conformance, token-drift, orphaned-gap checks — all inside
+        the sandbox, as before].
+      - Record every failure as a WorkspaceIssue with
+        `workspace=<app_package>` and `kind` set accordingly.
+      - Kill the preview server when done.
+
+    Step 4 — rn path (if "rn" in project_kinds).
+      - MANDATORY first call: `mobile_list_available_devices`.
+      - [same device+native / jest+bundle-server paths, inside the
+        sandbox, as before].
+      - Stop Metro when done.
+
+    Step 5 — backend path (if "backend" in project_kinds).
+      - [same http+e2e / http+curl / jest-unit strategy, inside the
+        sandbox, as before].
+      - Kill the backend process when done.
+
+    Step 6 — report to host.
+      - `workspaces_with_issues` = sorted unique workspace set of all
+        issues.
+      - `workspaces_clean` = `workspace_dirs[]` minus that set.
+      - Set `browser_strategy` and `backend_strategy` to what was used.
+      - `passed` = true ONLY if `issues` is empty.
+      - Write the VerifyCollectReport JSON to
+        `{base_path}/reports/verify-collected.json` via `FileWriterTool`.
+
+    Step 7 — stop the sandbox (MANDATORY, LAST STEP).
+      - Call `sandbox_stop`. No other sandbox operations after this.
+      - This includes stopping Metro / the preview server if any is
+        still running — `sandbox_stop` will kill everything in the
+        container.
+
+    **Write to disk, not to your final answer — mandatory.** Emit:
+
+        DONE reports/verify-collected.json <N> issues, sandbox stopped
+
+    Do NOT call `FileReadTool` on any `*-collected.json` file you wrote
+    during this task.
+  expected_output: >
+    One line: `DONE reports/verify-collected.json <N> issues, sandbox stopped`.
+  agent: verify_collector

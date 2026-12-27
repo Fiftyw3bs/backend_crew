@@ -1,0 +1,92 @@
+
+design_contract_task:
+  description: >
+    Read the contract specification at `{base_path}/spec.md` (or the
+    requirements: {requirements}). Produce a design document at
+    `{base_path}/design.md` containing:
+
+    - One-paragraph purpose of the contract
+    - eUTxO flow diagram (ASCII): inputs, outputs, datum, redeemer
+    - Validator inventory: for each validator — purpose (spend / mint /
+      withdraw), parameters (if parameterised), datum shape, redeemer shape,
+      and the invariants it enforces
+    - Token / minting policy design if tokens are involved
+    - Test plan: one positive and one negative test per validator path
+    - Assumptions and open questions
+
+    Do NOT write Aiken code in this task — design only.
+  expected_output: >
+    A markdown design document at {base_path}/design.md with a
+    complete validator API and test plan.
+  agent: aiken_developer
+
+implement_contract_task:
+  description: >
+    Implement the design from `{base_path}/design.md` as an Aiken
+    project under `{base_path}/contract/`.
+
+    Project layout:
+    - `contract/aiken.toml` — project manifest
+    - `contract/lib/<project>.ak` — shared types and helper functions
+    - `contract/validators/<name>.ak` — the `validator` block(s)
+    - `contract/validators/<name>/tests.ak` — `test` and `fail test` blocks
+    - `contract/plutus.json` — produced by `aiken build`
+
+    Steps:
+    1. Create the `aiken.toml` and directory structure manually (do not use
+       `aiken new` — it creates a template we'd overwrite anyway).
+    2. Implement `lib/` helpers first, then validators, then tests.
+    3. Run `aiken check` — fix all type errors and warnings.
+    4. Run `aiken build` — confirm `plutus.json` is produced.
+    5. Run `aiken test` — confirm all tests pass.
+    6. Write `{base_path}/build-report.md` summarizing: validator
+       names and purpose, `aiken check` result, `aiken build` result and
+       artifact path, `aiken test` totals (passed / failed).
+
+    Constraints:
+    - Do not modify files outside `{base_path}/contract/` except
+      `{base_path}/build-report.md`.
+    - Do not weaken validation logic to make a test pass.
+  expected_output: >
+    A compiling, tested Aiken project under {base_path}/contract/
+    plus {base_path}/build-report.md.
+  agent: aiken_developer
+
+audit_contract_task:
+  description: >
+    Audit the Aiken project at `{base_path}/contract/`.
+
+    Read:
+    - `{base_path}/design.md`
+    - `{base_path}/build-report.md`
+    - every file under `contract/validators/` and `contract/lib/`
+    - `contract/plutus.json` if present
+
+    For every validator check:
+    - Double satisfaction: can one output satisfy two inputs?
+    - Signer / owner checks: is the expected credential required?
+    - Datum integrity: is the output datum bound to the input datum?
+    - Reference inputs: are they bounded and authenticated?
+    - Minting / burning: is the policy credential enforced?
+    - Value arithmetic: any unbounded loops or overflow risks?
+
+    Re-run `aiken check`, `aiken build`, and `aiken test` to verify the
+    current state.
+
+    Write findings to `{base_path}/audit.md` with severity, file,
+    line range, and a concrete fix snippet. If no issues are found, state
+    that explicitly and list the checks performed.
+
+    Then return a JSON object matching the ContractReport schema:
+    - project_path: "{base_path}/contract"
+    - validators: list of {name, purpose, file}
+    - tests_total, tests_passed, tests_failed: ints
+    - build_succeeded: bool
+    - audit_findings: list of {severity, title, file, lines,
+      description, fix}
+    - artifacts: list of produced file paths (e.g. plutus.json)
+    - summary: one-paragraph summary
+  expected_output: >
+    A markdown audit report at {base_path}/audit.md AND a JSON
+    ContractReport object.
+  agent: aiken_auditor

@@ -1,0 +1,120 @@
+
+fix_workspace_task:
+  description: >
+    Fix all {phase} issues in workspace `{workspace}`.
+
+    The payload below is a JSON object with this shape:
+
+      {{
+        "workspace": "<workspace label>",
+        "base_path": "<host project root>",
+        "issues": [
+          {{
+            "workspace": "...",
+            "file": "/abs/path/to/file",     // absolute path on the host
+            "rule": "eslint rule or TS code",
+            "message": "description of the issue",
+            "severity": "error" | "warning",
+            "line": 42,                       // optional
+            "column": 7,                      // optional
+            "kind": "missing_route",          // optional
+            "endpoint": "...",                // optional
+            "spec": "ux/spec.json"            // optional
+          }},
+          ...
+        ],
+        "file_contents": {{
+          "/abs/path/to/file": "<current contents of that file>"
+        }},
+        "file_content_errors": {{
+          "/abs/path/to/other": "<reason the file could not be read>"
+        }},
+        "file_contents_truncated": {{
+          "/abs/path/to/big-file": true
+        }}
+      }}
+
+    **You do NOT have a file reader.** Every file you need to edit has
+    its full current contents in `file_contents[<file>]` — the content
+    is already provided, you do not need to (and cannot) read it
+    yourself. If a path appears in `file_content_errors` instead, you
+    cannot fix that issue — leave it in the remaining list and set
+    `passed=false`. If `file_contents_truncated[<file>]` is true, the
+    content was too large to include in full; make the best edit you
+    can from what was given. In the **typecheck** phase only, you also
+    have colbymchenry's `codegraph_explore` MCP tool: use it when a fix
+    depends on a symbol, type, or call site that is not present in
+    `file_contents` (for example a truncated file or a TS error pointing
+    at a declaration in another file). It is read-only and does not
+    replace `file_contents` as the source of truth for what you write.
+
+    Payload for this workspace:
+
+    {issues_json}
+
+    **You work directly on the host filesystem.** No sandbox is
+    involved — the collector that produced this list already finished
+    its own sandbox lifecycle and stopped it. Use `FileWriterTool`
+    against the host project root at `{base_path}`.
+
+    Steps:
+      1. Group `issues` by `file`. For each distinct file, take its
+         current contents from `file_contents[<file>]`, apply **every**
+         fix for that file, and emit **exactly one** `FileWriterTool`
+         call with the complete new file content. Do NOT write the
+         same file twice. Do NOT call any read tool — you don't have
+         one.
+      2. For issues whose `file` is listed in `file_content_errors` (or
+         absent from `file_contents`), skip the edit and list them in
+         the phase-appropriate `remaining_*` array.
+      3. Do not verify. You have no shell, linter, or reader. After
+         your last `FileWriterTool` call, stop and emit the
+         FixWorkspaceReport. The next collector pass verifies.
+      4. Do NOT touch files outside `{workspace}` unless the issue
+         genuinely requires a project-root change (e.g. root lockfile
+         update on install) — in that case note it in modified_files.
+      5. Do NOT stop any sandbox — you don't have one.
+      6. When you finish, the pipeline will:
+         • git-commit your changes
+         • re-run the `{phase}` collector to verify the fix took
+         • if issues remain, spawn a fresh fixer workspace task
+
+    After you have called file_writer_tool once for each file in issues, 
+    do NOT call it again for those paths. If the tool responds [noop], 
+    that means your write is already in place — ignore it and move on. 
+    The very next thing you emit must be the FixWorkspaceReport JSON as 
+    your final answer. There is no verification step you can run — the 
+    next collector pass handles that.
+
+    Emit a FixWorkspaceReport JSON.
+    Termination: once you have written every file you intend to change
+    (even if a file was already correct and you made no edit), emit the
+    FixWorkspaceReport JSON as your final answer and do not call
+    FileWriterTool again. You must not re-read a file to confirm your
+    own write.
+  expected_output: >
+    FixWorkspaceReport JSON: workspace, passed, <phase-specific fixed and
+    remaining arrays>, modified_files[], iterations.
+  agent: fixer
+
+
+aggregate_task:
+  description: >
+    Merge every FixWorkspaceReport from this phase into the canonical
+    aggregate report.
+
+    Use the task context (the workspace FixWorkspaceReports produced by
+    the preceding tasks) as input. Do not run any commands, do not modify
+    files, do not touch the sandbox.
+
+    Produce the aggregate report for this phase:
+
+      • lint      → LintFixReport
+      • typecheck → TypecheckFixReport
+      • build     → BuildFixReport
+      • verify    → VerifyFixReport
+
+    Set passed=true ONLY if every workspace report passed and every
+    remaining list is empty. Preserve and deduplicate all arrays.
+  expected_output: "Aggregate FixReport JSON for this phase."
+  agent: aggregator

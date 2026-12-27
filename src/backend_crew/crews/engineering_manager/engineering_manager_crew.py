@@ -5,13 +5,14 @@ from typing import List, Tuple
 from crewai import Agent, Crew, Task, TaskOutput
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.project import CrewBase, agent, crew, task
-from crewai_tools import FileReadTool
+from crewai_tools import FileReadTool, FileWriterTool
 from pydantic import BaseModel, Field
 
 from backend_crew.crews.guardrail import valid_json_syntax
 from backend_crew.crews.llms import qwen38_27b
 from backend_crew.crews.mcp_servers import EM_TOOLS, openproject_mcp
 from backend_crew.skills.brainstorming import brainstorming_skills
+from backend_crew.tools.rag import mk_rag_tool
 
 
 class TicketCreationReport(BaseModel):
@@ -32,13 +33,21 @@ class EngineeringManagerCrew:
             directory=base_path,
             description="Read the content of a file, e.g., architecture.md",
         )
+        self.file_writer = FileWriterTool(
+            directory=base_path,
+            description="Write or overwrite a file with given content",
+        )
+        self.rag_tool = mk_rag_tool(
+            os.path.join(base_path, "reports", file)
+            for file in ["requirements.md", "architecture.md"]
+        )
 
     @agent
     def engineering_manager(self) -> Agent:
         return Agent(
             config=self.agents_config["engineering_manager"],
             mcps=[self.openproject],
-            tools=[self.file_reader],
+            tools=[self.file_reader, self.file_writer, self.rag_tool],
             allow_delegation=False,
             llm=qwen38_27b,
             max_iter=20,

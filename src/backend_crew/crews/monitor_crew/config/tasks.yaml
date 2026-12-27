@@ -1,8 +1,8 @@
 monitoring_task:
   description: >
-    Set up or update monitoring and observability for the backend in `./{project_name}/`.
+    Set up or update monitoring and observability for the backend in `{base_path}/`.
 
-    Examine existing monitoring configurations in `./{project_name}/monitoring/`.
+    Examine existing monitoring configurations in `{base_path}/monitoring/`.
     - If monitoring setup is already in place and appropriate for the current codebase,
       you may skip and provide a summary.
     - If missing or incomplete, generate or update:
@@ -12,10 +12,12 @@ monitoring_task:
     3. Health check endpoints
     4. Instructions for integrating with APM tools (e.g., New Relic, Sentry)
     5. Sample alerts and dashboards descriptions
-    6. Update necessary implementation code in {project_name}/src/ to integrate monitoring 
+    6. Update necessary implementation code in {base_path}/src/ to integrate monitoring 
        (e.g. app.module.ts)
 
-    Save monitoring configurations and documentation in `./{project_name}/monitoring/`.
+    Save monitoring configurations and documentation in `{base_path}/monitoring/`.
+    
+    **git commit** via `mcp-server-git`.
   expected_output: >
     Monitoring setup files and observability guide (updated if needed).
     Output also a valid JSON object that matches this exact structure:

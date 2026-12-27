@@ -1,13 +1,20 @@
-development_task:
+backend_development_task:
   description: >
-    Using the architecture in `./{project_name}/reports/architecture.md`, implement the NestJS backend.
+    Using the architecture in `{base_path}/reports/architecture.md`, implement the NestJS backend.
 
     Implement the following work packages in OpenProject:
 
-    {tickets}
+    {tickets} OR `{base_path}/reports/openproject_tickets.json`
 
     **Process:**
-    1. For each ticket, call `get_work_package` with its `id` to read the
+    0. **Team filter (mandatory).** The OpenProject project contains BOTH
+       backend and frontend work packages. Before implementing anything,
+       inspect the `{tickets}` list passed to you and **skip any ticket
+       whose subject does not start with `[Backend]`** (the `Team:` line in
+       its description must also be `backend`). Do NOT implement a frontend
+       ticket, do NOT add a comment to it, and do NOT change its status —
+       ignore it and move on. The frontend crew owns those tickets.
+    1. For each remaining ticket, call `get_work_package` with its `id` read the
        full description and acceptance criteria.
     2. After implementing the code locally, call `add_work_package_comment` to:
        - append a comment with the commit hash or file paths changed
@@ -16,7 +23,7 @@ development_task:
     4. Never change the ticket's `type` or `project` fields.
 
     **Important:**
-    1. Check the content of `./{project_name}/src` (if it exists) and only generate missing files.
+    1. Check the content of `{base_path}/src` (if it exists) and only generate missing files.
     2. Ensure files imported by existing files are not missing.
     3. Use the `file_writer_tool` to create **all** required files.
     3a. Commit all files using `mcp-server-git` MCP server
@@ -43,490 +50,287 @@ development_task:
     Use the folder structure provided in the architecture.md document.
     If you have written all files, your final message must be this JSON.
 
-    Save the final implementation report as `./{project_name}/reports/implementation-report.md`.
+    Save the final implementation report as `{base_path}/reports/backend-implementation-report.md`.
   expected_output: "A valid JSON object with the above structure."
-  agent: developer
+  agent: backend_developer
 
-tsconfig_lint_fix_task:
+
+frontend_development_task:
   description: >
-    Fix TypeScript language errors inside a sandbox. Do NOT handle "Cannot find module" errors.
+    Using the UX handoff package in `{base_path}/ux/` and the backend
+    architecture in `{base_path}/reports/architecture.md`, implement
+    the React frontend.
 
-    If `./{project_name}/reports/tsconfig-lint-report.md` already exists and there are no unresolved issues, you can skip this task. 
-    Otherwise, run this task to fix all module resolution errors.
+    Implement the following work packages in OpenProject:
 
-    **Important:** All operations happen inside the sandbox. You will use MCP sandbox tools.
+    {tickets} OR `{base_path}/reports/openproject_tickets.json`
 
-    **Step‑by‑step workflow with explicit MCP tool calls:**
-    1. **Obtain or create a sandbox container:**
-       - If `./{project_name}/container_id.txt` exists, read its content as the `container_id`.
-       - If it does not exist:
-         - Initialize a new sandbox (e.g., `timbru31/node-alpine-git:latest`) using `sandbox_initialize`.
-         - Copy the project into the sandbox:
-           ```json
-           {
-             "name": "copy_project",
-             "arguments": {
-               "container_id": "<new_container_id>",
-               "local_src_dir": "./{project_name}"
-             }
-           }
-           ```
-           (Ignore the expected `failed to extract tar archive: command exited with code 2` error.)
-         - Verify the copy:
-           ```json
-           {
-             "name": "sandbox_exec",
-             "arguments": {
-               "container_id": "<new_container_id>",
-               "commands": ["ls -la /tmp/{project_name}"]
-             }
-           }
-           ```
-         - Save the `container_id` in `./{project_name}/container_id.txt` on the host.
-       - **All subsequent commands** must be prefixed with `cd /tmp/{project_name} &&` to run inside the project directory.
+    **Source-of-truth contract.**
+    - `ux/99-handoff-index.md` — developer entry point and navigation
+      table. Read FIRST. It tells you which files to open for each work
+      unit.
+    - `ux/02-screen-inventory.md` — authoritative list of screens and
+      routes. Every route you generate must appear here.
+    - `ux/07-screens/*.md` — per-screen wireframes, data-binding tables
+      (UI field → endpoint/event → response shape, with loading, empty,
+      error, partial-failure states), interaction and motion specs,
+      platform deviations, accessibility annotations.
+    - `ux/05-components/*.md` — component contracts: variants, sizes
+      (44px mobile touch floor), all interaction states (rest, hover,
+      active/press, focus-visible, disabled, loading, error), explicit
+      token allowlist, example implementation, accessibility notes.
+    - `ux/04-design-tokens.json` — FROZEN. The only token source. Never
+      read token values from `architecture.md`. Never invent values.
+    - `ux/03-api-screen-map.md` — screen → endpoint/event bindings and
+      ARCHITECTURE GAP flags. Do not invent endpoints.
+    - `ux/06a-breakpoints.md` — responsive breakpoints and layout behavior
+      per breakpoint and per platform.
+    - `ux/08-accessibility.md` — WCAG 2.2 AA blocking fixes. Treat as
+      acceptance criteria.
+    - `reports/architecture.md` — backend context ONLY: framework choice,
+      module boundaries, API client conventions, event contracts, env var
+      names.
 
-    2. **Install dependencies** inside the sandbox:
-       ```json
-       {
-         "name": "sandbox_exec",
-         "arguments": {
-           "container_id": "<container_id>",
-           "commands": ["cd /tmp/{project_name} && npm install"]
-         }
-       }
-       ```
+    If `{base_path}/ux/` does not exist (UX crew not run), fall back
+    to `reports/architecture.md` for all UI decisions and record
+    `ux_handoff_present: false` in the final JSON. Do NOT silently invent
+    UX.
 
-    3. **Run TypeScript compiler** to capture errors:
-       ```json
-       {
-         "name": "sandbox_exec",
-         "arguments": {
-           "container_id": "<container_id>",
-           "commands": ["cd /tmp/{project_name} && tsc --noEmit -p ./tsconfig.json 2>&1 | tee /tmp/tsc-output.txt"]
-         }
-       }
-       ```
-       Then retrieve the output:
-       ```json
-       {
-         "name": "copy_file_from_sandbox",
-         "arguments": {
-           "container_id": "<container_id>",
-           "sandbox_file_path": "/tmp/tsc-output.txt",
-           "local_dest_dir": "./{project_name}/reports"
-         }
-       }
-       ```
+    **Process:**
 
-    4. **Parse errors** – ignore any error that contains `Cannot find module` (TS2307, TS2792, etc.).  
-       For each **language error** (type mismatches, missing imports, syntax errors, etc.):
-       - Identify file, line, and message.
-       - Fix the source code **inside the sandbox** using `write_file_sandbox`:
-         ```json
-         {
-           "name": "write_file_sandbox",
-           "arguments": {
-             "container_id": "<container_id>",
-             "file_name": "src/some/file.ts",
-             "file_contents": "// corrected content",
-             "dest_dir": "/tmp/{project_name}"
-           }
-         }
-         ```
-       - Re‑run `tsc -b --noEmit` (step 3) after each fix.
-       - Repeat until no language errors remain or max 5 iterations.
+    1. **Detect project layout FIRST.** The project may be a single React
+       app or a monorepo (npm/pnpm/yarn/bun workspaces, Nx, Turborepo,
+       Lerna, TypeScript project references). Do NOT assume `src/` lives
+       at the project root. Inspect `{base_path}/`:
 
-    5. **After all fixes** (or after max iterations), copy back **all modified source files (including `tsconfig.json`)** to the host:
-      Enumerate changed files in the sandbox. Run:
-          cd /tmp/{project_name} &&
-          git status --porcelain=v1 -uall -- . ':(exclude)node_modules' ':(exclude)**/node_modules' \
-            | awk '
-                /^R/ { sub(/.* -> /, ""); print; next }   # renames -> new path
-                { sub(/^... /, ""); print }
-              ' \
-            | awk '!/^node_modules\// && !/\/node_modules\//'   # belt-and-suspenders
+       **Package manager** (lockfile at project root):
+       - `package-lock.json` → `npm`
+       - `pnpm-lock.yaml` → `pnpm`
+       - `yarn.lock` → `yarn`
+       - `bun.lockb` or `bun.lock` → `bun`
+       - No lockfile → `npm`, record in `open_questions[]`
 
-      This yields one relative path per line (renames resolved to the new name,
-      paths with spaces preserved, untracked directories expanded).
+       **Workspace layout** (first match wins):
+       - `pnpm-workspace.yaml` → `pnpm-workspaces`
+       - `turbo.json` → `turbo`
+       - `nx.json` → `nx`
+       - `lerna.json` → `lerna`
+       - root `package.json#workspaces` → `workspaces`
+       - root `tsconfig.json#references` → `project-references`
+       - otherwise → `single`
 
-      For EACH path P from that list:
-        i.   SKIP if P is "" , a directory (test -d), starts with node_modules/ or
-            .git/, or if git check-ignore -q P succeeds (when git is available;
-            otherwise match against the patterns stored in step 0).
-        ii.  Call copy_file_from_sandbox with
-              source      = /tmp/{project_name}/P
-              destination = ./{project_name}/P
-            (create the destination's parent directories first if needed).
-        iii. On failure: append {path, error} to a failures list and CONTINUE
-            the loop — never abort the batch.
-        iv.  Record every successfully-copied path so step 16 can report it in
-            `modified_files[]`.
+       **Locate the React app package:**
+       - `single` → the root `package.json` IS the app package
+         (`app_package = "."`).
+       - monorepo → scan `apps/*/package.json`, `packages/*/package.json`,
+         and any globs from `workspaces` for a package declaring `react`
+         plus a framework (`react-router-dom`, `next`, `@remix-run/react`,
+         `astro`) or a framework root file (`src/App.tsx`, `app/layout.tsx`,
+         `src/main.tsx`, `pages/_app.tsx`, `remix.config.*`,
+         `astro.config.*`).
+       - Multiple candidates → pick the one with the most route/page files;
+         record the others in `open_questions[]` with
+         `{"kind":"multiple_react_apps","detail":"Candidates: ..., chose <app>"}`.
+       - Zero candidates → record
+         `{"kind":"no_react_app_detected","detail":"..."}` in
+         `open_questions[]`. If the root `package.json` declares `react`,
+         fall back to `app_package = "."`; otherwise stop and surface the
+         gap.
 
-    6. **Generate a human‑readable report** at `./{project_name}/reports/tsconfig-lint-report.md` describing the fixes.
+       Record: `package_manager`, `workspace_layout`, `app_package`
+       (relative path from project root; `"."` for single).
 
-    **Sample Output JSON:**
+    2. **Read every assigned work package.**
+       **Team filter (mandatory):** the OpenProject project contains BOTH
+       backend and frontend work packages. Inspect the `{tickets}` list
+       passed to you and **skip any ticket whose subject does not start
+       with `[Frontend]`** (its `Team:` line must also be `frontend`).
+       Do NOT implement a backend ticket, do NOT comment on it, and do NOT
+       change its status — ignore it and move on. The backend crew owns
+       those tickets.
+
+       For each remaining ticket, call `get_work_package` with its `id` to
+       read the full description and acceptance criteria. Each ticket names
+       its spec — look for a line `Screen: <name> (ux/<path>.md)`:
+       - If `<path>` starts with `07-screens/`, it is a screen spec — read
+         that file.
+       - If `<path>` starts with `05-components/`, it is a shared component
+         brief (e.g. `AppShell`) — read that file plus
+         `ux/99-handoff-index.md` for how it is composed.
+       If no `Screen:` line exists, record
+       `{"kind":"ticket_missing_screen_id","detail":"<ticket id>"}` in
+       `open_questions[]` and look the spec up in `ux/99-handoff-index.md`
+       by matching the ticket's summary against the screen inventory.
+       Never guess by inventing a screen that is not in
+       `02-screen-inventory.md`.
+
+    3. **Orientation read — once, at the start.** Read ONLY these five
+       inputs, in this order:
+       - `ux/99-handoff-index.md` — the navigation table. Read this first;
+         it tells you which files to open for each work unit.
+       - `ux/02-screen-inventory.md` — the authoritative screen + route
+         table.
+       - `ux/04-design-tokens.json` — FROZEN. The only token source.
+       - `ux/08-accessibility.md` — ONLY the blocking-fixes section. Treat
+         each blocking fix as an acceptance criterion.
+       - `reports/architecture.md` — read the HEADINGS/TOC first; only
+         fetch a section in full when a work unit references it.
+
+       Do NOT read `ux/07-screens/*` or `ux/05-components/*` during
+       orientation. You will read them per work unit below.
+
+    4. **Shared infrastructure — once, before the ticket loop.** The
+       screen inventory may reveal shared layouts (`AppShell`, navigation,
+       providers) that every screen needs. Generate them ONCE, before
+       iterating tickets, reading only the component briefs the index
+       lists for those shared layouts (typically `app-shell.md`,
+       `button.md` if used in nav, `logo.md`, etc.). Commit the shared
+       infrastructure before starting the ticket loop. Never regenerate a
+       shared layout per screen.
+
+    5. **Per-ticket scoped read.** For each ticket:
+       a. Identify the screen from the ticket (step 2). Look up the
+          screen in `ux/99-handoff-index.md#screen-index` to get the list
+          of files it needs.
+       b. Read ONLY:
+          - `ux/07-screens/<screen>.md` — the spec for this screen
+          - each `ux/05-components/<group>.md` listed in the index's
+            `components` column for this screen
+          - the API-map rows in `ux/03-api-screen-map.md` whose `screen`
+            column matches this screen
+          Do NOT read other screen specs or unrelated component briefs.
+          Do NOT read `05-components/` in full.
+       c. Implement every file this screen requires, INSIDE
+          `<app_package>`:
+          - Page component implementing the wireframe layout per
+            breakpoint from `ux/06a-breakpoints.md`
+          - Data bindings implementing loading, empty, error, and
+            partial-failure states from the data-binding table
+          - Any component from the briefs you just read that is not yet
+            generated (match variant/size/states/token-allowlist/
+            accessibility notes)
+          - Accessibility annotations (accessible name, role, focus
+            order, keyboard behavior, announcement strategy)
+       d. Run `tsc --noEmit` scoped to `<app_package>` (e.g. `cd
+          <app_package> && npx tsc --noEmit`) so errors surface per-unit
+          — do not defer to the end. Fix any errors your generated code
+          produced.
+       e. Commit this ticket's files before moving to the next ticket.
+
+    6. **Styling config (generated once).** Generate `tailwind.config.ts`
+       (or equivalent) inside `<app_package>` from
+       `ux/04-design-tokens.json`. Every color, spacing, radius, shadow,
+       font, motion value resolves to that file. Never read token values
+       from `architecture.md`. Never hardcode a value not in that file.
+       Record `tokens_destination` in the final JSON (e.g.
+       `apps/web/tailwind.config.ts` or `tailwind.config.ts`).
+
+    7. **API clients.** For each endpoint in `ux/03-api-screen-map.md`,
+       implement or reuse the API client inside `<app_package>`. For each
+       ARCHITECTURE GAP, do not invent a backend call — record the gap in
+       `architecture_gaps[]` on the final JSON and stub the UI with a
+       graceful fallback.
+
+    8. **Accessibility.** Resolve every blocking fix listed in
+       `ux/08-accessibility.md`. Record the resolution in
+       `accessibility_fixes_applied[]` on the final JSON.
+
+    9. **Project-level files.** Only after the app-package files exist:
+       - `tsconfig.json` → root if `workspace_layout ==
+         "project-references"`, otherwise inside `<app_package>` (if
+         absent)
+       - `eslint.config.js` → root if the monorepo shares a lint config,
+         otherwise inside `<app_package>` (if absent)
+       - `.env.example` → inside `<app_package>` for per-app env vars;
+         at project root ONLY if env vars are shared across workspaces
+       - **Do NOT** create a root `package.json` if a workspace root
+         already exists.
+       - **Do NOT** create a root `src/` if `app_package != "."`.
+
+    10. **Final typecheck.** Run `tsc --noEmit` once more inside
+        `<app_package>` (or `tsc -b` from the root if
+        `workspace_layout == "project-references"`). Fix any remaining
+        errors your generated code produced.
+
+    11. After implementing, call `add_work_package_comment` for each ticket
+        with the commit hash and list of files changed for that ticket.
+
+    12. After commenting, call `update_work_package` to set `status` to
+        the resolved "Resolved" status id for each ticket.
+
+    13. Never change a ticket's `type` or `project` fields.
+
+    14. Commit all files using the `mcp-server-git` MCP server.
+
+    15. After all files are written and committed, produce ONLY a JSON
+        object with the structure below. No additional text, commentary,
+        or tool calls after the JSON begins. Your final message must
+        start with `{` and end with `}`.
+
+    **All file paths in the JSON are project-root-relative**
+    (`{base_path}/`), NOT relative to `<app_package>`. In a monorepo
+    that means paths like `apps/web/src/main.tsx`; in a single project,
+    `src/main.tsx`. `app_package` tells downstream tasks where the app
+    lives.
+
+    The JSON must have exactly this structure:
     ```json
     {
-      "passed": true,
-      "language_errors_fixed": ["error1", "error2"],
-      "remaining_module_errors": ["error3"],
-      "modified_files": ["src/app.service.ts", "tsconfig.json"],
-      "iterations": 2
-    }
-    ```
-    If language errors remain after max iterations, set `passed` to false.
-  expected_output: "JSON as above."
-  agent: tsconfig_fixer
-
-package_lint_fix_task:
-  description: >
-    Fix module resolution errors inside a sandbox. Run **after** language errors are fixed.
-
-    If `./{project_name}/reports/package-lint-report.md` already exists and there are no unresolved issues, you can skip this task. 
-    Otherwise, run this task to fix all module resolution errors.
-
-    **Important:** All operations happen inside the sandbox. You will use MCP sandbox tools.
-
-    **Step‑by‑step workflow with explicit MCP tool calls:**
-
-    1. **Obtain or reuse a sandbox container:**
-       - If `./{project_name}/container_id.txt` exists, read its content as the `container_id`.
-       - If it does not exist:
-         - Initialize a new sandbox (e.g., `timbru31/node-alpine-git:latest`) using `sandbox_initialize`.
-         - Copy the project into the sandbox:
-           ```json
-           {
-             "name": "copy_project",
-             "arguments": {
-               "container_id": "<new_container_id>",
-               "local_src_dir": "./{project_name}"
-             }
-           }
-           ```
-           (Ignore the expected `failed to extract tar archive: command exited with code 2` error.)
-         - Verify the copy:
-           ```json
-           {
-             "name": "sandbox_exec",
-             "arguments": {
-               "container_id": "<new_container_id>",
-               "commands": ["ls -la /tmp/{project_name}"]
-             }
-           }
-           ```
-         - Save the `container_id` in `./{project_name}/container_id.txt` on the host.
-       - **All subsequent commands** must be prefixed with `cd /tmp/{project_name} &&` to run inside the project directory.
-
-    2. **Install dependencies** (if not already done):
-       ```json
-       {
-         "name": "sandbox_exec",
-         "arguments": {
-           "container_id": "<container_id>",
-           "commands": ["cd /tmp/{project_name} && npm install"]
-         }
-       }
-       ```
-
-    3. **Run TypeScript compiler** to capture module errors:
-       ```json
-       {
-         "name": "sandbox_exec",
-         "arguments": {
-           "container_id": "<container_id>",
-           "commands": ["cd /tmp/{project_name} && tsc --noEmit -p ./tsconfig.json 2>&1 | tee /tmp/tsc-module-errors.txt"]
-         }
-       }
-       ```
-       Retrieve the output:
-       ```json
-       {
-         "name": "copy_file_from_sandbox",
-         "arguments": {
-           "container_id": "<container_id>",
-           "sandbox_file_path": "/tmp/tsc-module-errors.txt",
-           "local_dest_dir": "./{project_name}/reports"
-         }
-       }
-       ```
-
-    4. **Parse module errors** – look for errors like `Cannot find module 'x'` or `No matching version found for module@version`.
-       For each missing module:
-       - Inside the sandbox, query the npm registry for available versions:
-         ```json
-         {
-           "name": "sandbox_exec",
-           "arguments": {
-             "container_id": "<container_id>",
-             "commands": ["cd /tmp/{project_name} && npm view <module> versions --json"]
-           }
-         }
-         ```
-       - Select a compatible version (latest stable unless conflicts).
-       - Update `package.json` inside the sandbox using `write_file_sandbox` (or use `npm install <module>@<version> --save-exact`).
-       - Run `npm install` again.
-       - If a type definition is missing (`@types/<module>`), add it similarly.
-
-    5. **Re‑run `tsc --noEmit`** after each module installation to verify that the error is resolved.
-
-    6. **Repeat** until no module errors remain or max 5 iterations.
-
-    7. Enumerate changed files in the sandbox. Run:
-          cd /tmp/{project_name} &&
-          git status --porcelain=v1 -uall -- . ':(exclude)node_modules' ':(exclude)**/node_modules' \
-            | awk '
-                /^R/ { sub(/.* -> /, ""); print; next }   # renames -> new path
-                { sub(/^... /, ""); print }
-              ' \
-            | awk '!/^node_modules\// && !/\/node_modules\//'   # belt-and-suspenders
-
-      This yields one relative path per line (renames resolved to the new name,
-      paths with spaces preserved, untracked directories expanded).
-
-      For EACH path P from that list:
-        i.   SKIP if P is "" , a directory (test -d), starts with node_modules/ or
-            .git/, or if git check-ignore -q P succeeds (when git is available;
-            otherwise match against the patterns stored in step 0).
-        ii.  Call copy_file_from_sandbox with
-              source      = /tmp/{project_name}/P
-              destination = ./{project_name}/P
-            (create the destination's parent directories first if needed).
-        iii. On failure: append {path, error} to a failures list and CONTINUE
-            the loop — never abort the batch.
-        iv.  Record every successfully-copied path so step 16 can report it in
-            `modified_files[]`.
-
-    8. **Stop the sandbox** (clean up):
-       ```json
-       {
-         "name": "sandbox_stop",
-         "arguments": {
-           "container_id": "<container_id>"
-         }
-       }
-       ```
-
-    9. **Empty `container_id.txt`** to clean up.
-
-    10. **Generate a human‑readable report** at `./{project_name}/reports/package-lint-report.md`.
-
-    11. Git commit the files using `mcp-server-git`
-
-    **Sample Output JSON:**
-    ```json
-    {
-      "passed": true,
-      "modules_resolved": [
-        { "module": "rxjs", "version": "7.8.1", "source": "registry" }
+      "framework": "react-vite",
+      "package_manager": "pnpm",
+      "workspace_layout": "turbo",
+      "app_package": "apps/web",
+      "ux_handoff_present": true,
+      "tokens_source": "ux/04-design-tokens.json",
+      "tokens_destination": "apps/web/tailwind.config.ts",
+      "components": [
+        {"name": "Button", "path": "apps/web/src/components/ui/Button.tsx",
+         "brief": "ux/05-components/button.md",
+         "props": ["variant", "onClick"], "exports": ["Button"],
+         "states": ["rest","hover","active","focus-visible","disabled","loading","error"]}
       ],
-      "modified_files": ["package.json", "package-lock.json"],
-      "iterations": 1
-    }
-    ```
-    If any module error (only resolvable by updating dependencies) remains, set `passed` to false. Otherwise, set `passed` to true.
-
-    **Important:** Do not stop the sandbox. Document the container id in the report for the next task to use.
-  expected_output: "JSON as above."
-  agent: 
-  
-
-build_fix_task:
-  description: >
-    Make the project's **production build** succeed inside the sandbox. Run
-    **after** TypeScript language errors (tsconfig task) and module‑resolution
-    errors (package task) have been addressed.
-
-    The repository may be a single package, a polyglot of packages in a
-    monorepo (npm/pnpm/yarn/bun workspaces, Nx, Turborepo, Lerna, pnpm
-    project references), a library that emits `.d.ts` + bundles, or a
-    full‑stack app (Next.js, Remix, SvelteKit, Vite, Astro…). Do **not**
-    hardcode a toolchain — detect it.
-
-    If `./{project_name}/reports/build-report.md` exists and its front‑matter
-    is `passed: true`, you may skip this task. Otherwise make the build pass.
-
-    **Important:** All operations happen inside the sandbox, via MCP sandbox
-    tools. All shell commands must be prefixed with `cd /tmp/{project_name} &&`
-    unless noted.
-
-    **Step‑by‑step workflow:**
-
-    1. **Reuse or create a sandbox container.**
-       - If `./{project_name}/container_id.txt` exists and is non‑empty, read
-         it as `container_id`.
-       - Otherwise initialize a new sandbox
-         (`timbru31/node-alpine-git:latest`, or an image that matches the
-         detected package manager — e.g. a Node image with `pnpm`/`yarn`
-         preinstalled if the lockfile demands it), copy the project in:
-         ```json
-         {"name":"copy_project","arguments":{"container_id":"<id>","local_src_dir":"./{project_name}"}}
-         ```
-         (Ignore the expected `failed to extract tar archive: command exited with code 2` error.)
-         Then persist the id:
-         ```json
-         {"name":"sandbox_exec","arguments":{"container_id":"<id>","commands":["echo <id> > /tmp/{project_name}/container_id.txt"]}}
-         ```
-         and `copy_file_from_sandbox` it back to `./{project_name}/container_id.txt`.
-
-    2. **Detect the toolchain** (all reads happen inside the sandbox).
-       Inspect, at minimum:
-       ```
-       ls -la
-       cat package.json 2>/dev/null
-       ls -la pnpm-lock.yaml yarn.lock bun.lockb package-lock.json 2>/dev/null
-       cat pnpm-workspace.yaml turbo.json nx.json lerna.json 2>/dev/null
-       find . -maxdepth 3 -name package.json -not -path '*/node_modules/*'
-       cat tsconfig*.json 2>/dev/null
-       ls -la */vite.config.* */next.config.* */nest-cli.json */tsup.config.* */webpack.config.* 2>/dev/null
-       ```
-       From this decide three things and record them in the report:
-       - `PACKAGE_MANAGER`  → one of `npm | pnpm | yarn | bun`
-       - `INSTALL_CMD`     → matching install (prefer the frozen/CI form:
-         `npm ci`, `pnpm install --frozen-lockfile`, `yarn install --immutable`,
-         `bun install --frozen-lockfile`)
-       - `BUILD_CMD`       → the command that builds the **whole** workspace.
-         Preference order: root `package.json` `scripts.build` → orchestrator
-         (`turbo run build` / `nx run-many -t build` / `lerna run build` /
-         `pnpm -r build` / `yarn workspaces foreach -pt run build`) →
-         `tsc -b` if root tsconfig has `references` → per‑package builds if
-         no aggregator exists.
-
-    3. **Install dependencies** (idempotent):
-       ```json
-       {"name":"sandbox_exec","arguments":{"container_id":"<id>","commands":["cd /tmp/{project_name} && <INSTALL_CMD>"]}}
-       ```
-
-    4. **Run the production build** and capture the **full** log:
-       ```json
-       {"name":"sandbox_exec","arguments":{"container_id":"<id>","commands":["cd /tmp/{project_name} && <BUILD_CMD> > /tmp/build-output.txt 2>&1; echo EXIT:$? >> /tmp/build-output.txt"]}}
-       ```
-       Fetch it locally:
-       ```json
-       {"name":"copy_file_from_sandbox","arguments":{"container_id":"<id>","sandbox_file_path":"/tmp/build-output.txt","local_dest_dir":"./{project_name}/reports"}}
-       ```
-       Parse the final `EXIT:<code>` line to know success/failure. Also check
-       that the expected emit directory exists and is non‑empty (e.g. the
-       `outDir` of the root tsconfig, or the per‑package `dist/`) — a build
-       that "succeeds" but emits nothing is a build error.
-
-    5. **Classify the failures.** Bucket them into exactly three groups:
-       - **Language / type errors** — `TS2xxx`, syntax errors, decorator
-         metadata — **not yours**, append to `remaining_build_errors`, leave
-         for the tsconfig fixer.
-       - **Module resolution / version errors** — `TS2307` / `TS2792` /
-         `Cannot find module` / `No matching version` — **not yours**, append
-         to `remaining_build_errors`, leave for the package fixer.
-       - **Build‑specific errors** — everything else: orchestrator config
-         (`turbo.json` `pipeline`, `nx.json` `targetDefaults`, `lerna.json`
-         `run`, `pnpm-workspace.yaml` `packages` globs), tsconfig project
-         references / `composite` / `noEmit` / `outDir` / `rootDir`,
-         `nest-cli.json` `sourceRoot` / `compilerOptions.webpack` /
-         `entryFile` / `assets`, `vite.config.*` `build.*`,
-         `next.config.*` / `remix.config.*` / `svelte.config.*` build knobs,
-         webpack / rollup / swc / esbuild / tsup config, `package.json`
-         `exports` / `main` / `types` / `files` / `sideEffects`, asset globs,
-         CSS/tailwind postcss config, dynamic‑import / circular‑import
-         failures that only surface at bundle time, TS emit failures (`.d.ts`
-         rollup, `declarationMap`), and per‑package cyclic dependencies that
-         the orchestrator refuses to topologically sort. **These are the ones
-         you fix.**
-
-       Also note that in monorepos the orchestrator may abort on the first
-       failing package — run per‑package builds manually inside the sandbox
-       (e.g. `pnpm -F <pkg> build`, `nx run <pkg>:build`, or
-       `cd packages/<pkg> && <pm> run build`) to surface *all* remaining
-       errors before starting to fix, so you don't loop 5 times.
-
-    6. **Fix loop (max 5 iterations).** For each build‑specific error:
-       - Identify the responsible file / config.
-       - Apply the smallest change with `write_file_sandbox`, e.g.
-         ```json
-         {"name":"write_file_sandbox","arguments":{"container_id":"<id>","file_name":"turbo.json","file_contents":"…","dest_dir":"/tmp/{project_name}"}}
-         ```
-       - Re‑run the **same** `BUILD_CMD` (step 4).
-       - Track each fixed error message in `build_errors_fixed[]`.
-       - Track each still‑failing build‑specific error in
-         `remaining_build_errors[]`.
-       - Prefer config fixes over source rewrites; prefer per‑package fixes
-         over workspace‑wide ones; do not touch `node_modules`.
-
-    7. **Copy back every modified file** to the host. Enumerate inside the
-       sandbox:
-       ```
-       cd /tmp/{project_name} &&
-       git status --porcelain=v1 -uall -- . ':(exclude)node_modules' ':(exclude)**/node_modules' \
-         | awk '/^R/ { sub(/.* -> /, ""); print; next } { sub(/^... /, ""); print }' \
-         | awk '!/^node_modules\// && !/\/node_modules\//'
-       ```
-       For EACH returned path `P`:
-         i.   Skip `""`, directories, `node_modules/…`, `.git/…`, anything
-              ignored by `git check-ignore -q P`, and lockfile‑only noise if
-              you did not modify it.
-         ii.  `copy_file_from_sandbox` with source `/tmp/{project_name}/P` and
-              destination `./{project_name}/P` (create parent dirs first).
-         iii. On failure: append `{path, error}` to a failures list and
-              **continue** — never abort the batch.
-         iv.  Record each successfully‑copied path for `modified_files[]`.
-
-    8. **Stop the sandbox and clear the id file.**
-       ```json
-       {"name":"sandbox_stop","arguments":{"container_id":"<id>"}}
-       ```
-       Then truncate `./{project_name}/container_id.txt` on the host.
-
-    9. **Write the human‑readable report** at
-       `./{project_name}/reports/build-report.md`. Include front‑matter:
-       ```yaml
-       ---
-       passed: <true|false>
-       package_manager: <npm|pnpm|yarn|bun>
-       build_command: <BUILD_CMD>
-       orchestrator: <npm-scripts|turbo|nx|lerna|pnpm-recursive|yarn-workspaces|none>
-       workspace_layout: <single|workspaces|nx|turbo|lerna|pnpm-workspaces|project-references>
-       iterations: <n>
-       ---
-       ```
-       Then a short section per iteration: failing package(s), root cause,
-       file(s) changed, evidence from the build log.
-
-    10. **Git commit** the copied‑back files via `mcp-server-git`.
-
-    **Sample Output JSON — single package:**
-    ```json
-    {
-      "passed": true,
-      "build_errors_fixed": [
-        "tsconfig.build.json: noEmit was true, prevented emit",
-        "webpack.config.js: missing ts-loader transpileOnly flag"
+      "routes": [
+        {"path": "/dashboard", "component": "DashboardPage",
+         "file": "apps/web/src/pages/DashboardPage.tsx",
+         "layout": "AppShell", "auth_required": true, "lazy": true,
+         "screen_spec": "ux/07-screens/dashboard.md"}
       ],
-      "remaining_build_errors": [],
-      "modified_files": ["tsconfig.build.json", "webpack.config.js"],
-      "iterations": 2
+      "state_stores": [
+        {"name": "authStore", "path": "apps/web/src/stores/auth.ts",
+         "pattern": "zustand", "slices": ["user", "token"]}
+      ],
+      "api_clients": [
+        {"name": "userApi", "path": "apps/web/src/api/user.ts",
+         "endpoints": ["GET /users/me", "PATCH /users/me"],
+         "screen_bindings": ["/dashboard", "/settings"]}
+      ],
+      "hooks": ["useAuth", "useDebounce"],
+      "styles": {"system": "tailwind",
+                 "config": "apps/web/tailwind.config.ts",
+                 "tokens_source": "ux/04-design-tokens.json"},
+      "breakpoints": {"source": "ux/06a-breakpoints.md"},
+      "accessibility_fixes_applied": ["ux/08-accessibility.md#contrast-primary"],
+      "architecture_gaps": [
+        {"screen": "/reports", "endpoint": "GET /reports/summary",
+         "reason": "endpoint not exposed in architecture.md"}
+      ],
+      "open_questions": [
+        {"kind": "multiple_react_apps",
+         "detail": "Candidates: apps/web, apps/admin. Implemented in apps/web."}
+      ],
+      "dependencies": [
+        {"name": "react-router-dom", "version": "^6.26.0",
+         "app_package": "apps/web"}
+      ],
+      "env_vars_required": ["VITE_API_URL", "VITE_SENTRY_DSN"]
     }
     ```
 
-    **Sample Output JSON — monorepo:**
-    ```json
-    {
-      "passed": true,
-      "build_errors_fixed": [
-        "turbo.json: 'pipeline' key renamed to 'tasks' on turbo v2",
-        "packages/shared/tsconfig.json: composite was false, breaking project references",
-        "packages/api/package.json: missing main/types pointing to dist",
-        "apps/web/next.config.js: output: 'export' conflicting with server routes"
-      ],
-      "remaining_build_errors": [],
-      "modified_files": [
-        "turbo.json",
-        "packages/shared/tsconfig.json",
-        "packages/api/package.json",
-        "apps/web/next.config.js"
-      ],
-      "iterations": 3
-    }
-    ```
+    Single-project equivalent: `workspace_layout: "single"`,
+    `app_package: "."`, `routes[].file: "src/pages/DashboardPage.tsx"`,
+    `styles.config: "tailwind.config.ts"`, `package_manager: "npm"`.
 
-    If any build‑specific error remains after max iterations, set `passed` to
-    `false` and populate `remaining_build_errors`.
-  expected_output: "JSON as above."
-  agent: build_fixer
+    Save the final implementation report as
+    `{base_path}/reports/frontend-implementation-report.md`.
+  expected_output: "A valid JSON object with the above structure."
+  agent: frontend_developer

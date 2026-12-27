@@ -8,7 +8,7 @@ requirements_task:
 
     **Process:**
     1. **Research first.** Use the RAG tool and `DirectoryReadTool` / `FileReadTool`
-       on `./{project_name}/` to understand what already exists. Look for prior
+       on `{base_path}/reports/requirements.md` to understand what already exists. Look for prior
        requirement docs, existing services, and domain vocabulary. Do not ask a
        question you could answer by reading.
     2. **Enumerate candidate requirements.** For each capability implied by the
@@ -28,7 +28,7 @@ requirements_task:
     6. **List open questions.** Anything unresolved. If this list is non-empty,
        the PRD is a draft and the human will be asked to resolve the questions
        at the approval gate.
-    7. **Write `./{project_name}/reports/requirements.md`** using
+    7. **Write `{base_path}/reports/requirements.md`** using
        `FileWriterTool`. Structure:
        ```markdown
        # <title>
@@ -50,6 +50,7 @@ requirements_task:
     Do not invent requirements that are not traceable to the request or the
     existing codebase. Every `source` field must name where the requirement came
     from.
+    **git commit** via `mcp-server-git`.
   expected_output: >
     A valid JSON object matching ProductRequirementsDocument, with at least one
     requirement, at least one out-of-scope item, and Given/When/Then acceptance

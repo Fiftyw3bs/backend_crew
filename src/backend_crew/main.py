@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, Literal
 
 from crewai.flow import human_feedback
-from crewai.flow.flow import Flow, listen, or_, router, start
+from crewai.flow.flow import Flow, listen, or_, start
 from litellm.exceptions import APIError, InternalServerError
 from pydantic import BaseModel, Field
 from tenacity import (
@@ -22,13 +22,17 @@ from backend_crew.crews.devops_crew.devops_crew import DevOpsCrew
 from backend_crew.crews.engineering_manager.engineering_manager_crew import (
     EngineeringManagerCrew,
 )
-from backend_crew.crews.llms import qwen3coder, qwen38_27b
+from backend_crew.crews.fixers.pipeline import run_pipeline
+from backend_crew.crews.llms import qwen38_27b
+from backend_crew.crews.mobile_developer_crew.mobile_developer_crew import (
+    ReactNativeDeveloperCrew,
+)
 from backend_crew.crews.monitor_crew.monitor_crew import MonitorCrew
 from backend_crew.crews.requirements_engineer.requirements_engineer_crew import (
     RequirementsEngineerCrew,
 )
-from backend_crew.crews.reviewer_crew.reviewer_crew import ReviewerCrew
 from backend_crew.crews.tester_crew.tester_crew import TesterCrew
+from backend_crew.crews.ux_crew.ux_crew import UXCrew
 
 _TRANSIENT = (InternalServerError, APIError)
 
@@ -40,10 +44,12 @@ class SoftwareDevState(BaseModel):
 
     architecture_output: Dict[str, Any] = Field(default_factory=dict)
     development_output: Dict[str, Any] = Field(default_factory=dict)
-    review_output: Dict[str, Any] = Field(default_factory=dict)
+    frontend_development_output: Dict[str, Any] = Field(default_factory=dict)
+    fixer_output: Dict[str, Any] = Field(default_factory=dict)
     deployment_output: Dict[str, Any] = Field(default_factory=dict)
     testing_output: Dict[str, Any] = Field(default_factory=dict)
     monitoring_output: Dict[str, Any] = Field(default_factory=dict)
+    ux_output: Dict[str, Any] = Field(default_factory=dict)
     ticket_report: Dict[str, Any] = Field(default_factory=dict)
     prd: Dict[str, Any] = Field(default_factory=dict)  # validated PRD
 
@@ -58,6 +64,20 @@ class SoftwareDevState(BaseModel):
     id: str = ""
     openproject_project_slug: str = ""
 
+import sys
+import termios
+
+
+def long_input(prompt: str) -> str:
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    new = termios.tcgetattr(fd)
+    new[3] &= ~termios.ICANON
+    termios.tcsetattr(fd, termios.TCSADRAIN, new)
+    try:
+        return input(prompt)
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
 
 class SoftwareDevelopmentFlow(Flow[SoftwareDevState]):
     """End-to-end SDLC Flow with two human gates and a review-driven loopback."""
@@ -67,9 +87,9 @@ class SoftwareDevelopmentFlow(Flow[SoftwareDevState]):
     @start()
     def get_user_input(self):
         print("\n=== Software Development Flow ===\n")
-        self.state.project_name = "sample-project"
-        self.state.requirements = input("What would you like to have developed?: ")
-        self.state.base_path = f"./{self.state.project_name}"
+        self.state.project_name = "banking"
+        self.state.base_path = f"./projects/{self.state.project_name}"
+        self.state.requirements = long_input("What would you like to have developed?: ")
         os.makedirs(self.state.base_path, exist_ok=True)
 
         # --- Git setup -------------------------------------------------------
@@ -86,78 +106,94 @@ class SoftwareDevelopmentFlow(Flow[SoftwareDevState]):
             # Local identity so `git_commit` never fails on a fresh box/CI
             subprocess.run(
                 ["git", "config", "user.email", "crew@example.com"],
-                cwd=repo_path, check=True,
+                cwd=repo_path,
+                check=True,
             )
             subprocess.run(
                 ["git", "config", "user.name", "CrewAI Bot"],
-                cwd=repo_path, check=True,
+                cwd=repo_path,
+                check=True,
             )
             print(f"✔ Initialised empty Git repo in {repo_path}")
         else:
             print(f"✔ Git repo already exists at {repo_path}")
 
+        # --- Codegraph setup -------------------------------------------------------
+        if not (Path(repo_path) / ".codegraph").exists():
+            # -b main works on git >= 2.28; drop it on older git
+            subprocess.run(
+                ["codegraph", "init", "--yes"],
+                cwd=repo_path,
+                check=True,
+            )
+            print(f"✔ Initialised empty Codegraph in {repo_path}")
+        else:
+            print(f"✔ Codegraph already exists at {repo_path}")
+
         print(f"\nProject directory: {self.state.base_path}\n")
 
-    # ───────────────────── Requirements ──────────────────────
+    # # ───────────────────── Requirements ──────────────────────
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
-        retry=retry_if_exception_type(_TRANSIENT),
-    )
-    @listen(get_user_input)
-    def run_requirements_task_initial(self):
-        self._call_requirements_engineer(feedback="")
+    # @retry(
+    #     stop=stop_after_attempt(3),
+    #     wait=wait_exponential(multiplier=1, min=2, max=10),
+    #     retry=retry_if_exception_type(_TRANSIENT),
+    # )
+    # @listen(get_user_input)
+    # def run_requirements_task_initial(self):
+    #     self._call_requirements_engineer(feedback="")
 
+    # @retry(
+    #     stop=stop_after_attempt(3),
+    #     wait=wait_exponential(multiplier=1, min=2, max=10),
+    #     retry=retry_if_exception_type(_TRANSIENT),
+    # )
+    # @listen("needs_requirements_revision")
+    # def run_requirements_task_revision(self):
+    #     self.state.project_name = "sample-project"
+    #     self.state.base_path = f"./{self.state.project_name}"
+    #     last = getattr(self, "last_human_feedback", None)
+    #     # Only consume feedback that was actually produced by the requirements gate.
+    #     feedback = ""
+    #     if last and last.outcome == "needs_requirements_revision":
+    #         feedback = (last.feedback or "").strip()
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
-        retry=retry_if_exception_type(_TRANSIENT),
-    )
-    @listen("needs_requirements_revision")
-    def run_requirements_task_revision(self):
-        last = getattr(self, "last_human_feedback", None)
-        # Only consume feedback that was actually produced by the requirements gate.
-        feedback = ""
-        if last and last.outcome == "needs_requirements_revision":
-            feedback = (last.feedback or "").strip()
+    #     self.state.requirements_revision_count += 1
+    #     if self.state.requirements_revision_count > 3:
+    #         raise RuntimeError(
+    #             f"PRD rejected {self.state.requirements_revision_count} times. "
+    #             "Manual intervention required — the request may be underspecified."
+    #         )
+    #     self._call_requirements_engineer(feedback=feedback)
 
-        self.state.requirements_revision_count += 1
-        if self.state.requirements_revision_count > 3:
-            raise RuntimeError(
-                f"PRD rejected {self.state.requirements_revision_count} times. "
-                "Manual intervention required — the request may be underspecified."
-            )
-        self._call_requirements_engineer(feedback=feedback)
+    # def _call_requirements_engineer(self, feedback: str):
+    #     req = self.state.requirements
+    #     if feedback:
+    #         req += f"\n\nReviewer feedback on the previous PRD:\n{feedback}"
 
+    #     result = (
+    #         RequirementsEngineerCrew(base_path=self.state.base_path)
+    #         .crew()
+    #         .kickoff(
+    #             # inputs={"project_name": self.state.project_name, "requirements": req}
+    #             inputs={"base_path": self.state.base_path, "requirements": req}
+    #         )
+    #     )
+    #     self.state.prd = json.loads(result.raw)
 
-    def _call_requirements_engineer(self, feedback: str):
-        req = self.state.requirements
-        if feedback:
-            req += f"\n\nReviewer feedback on the previous PRD:\n{feedback}"
-
-        result = RequirementsEngineerCrew(
-            base_path=self.state.base_path
-        ).crew().kickoff(
-            inputs={"project_name": self.state.project_name, "requirements": req}
-        )
-        self.state.prd = json.loads(result.raw)
-
-
-    @listen(or_(run_requirements_task_initial, run_requirements_task_revision))
-    @human_feedback(
-        message=(
-            "Review the PRD. Reply exactly:\n"
-            "  'approve'         — accept and move on\n"
-            "  'revise: <text>'  — send back with the given changes\n"
-        ),
-        emit=["approved_requirements", "needs_requirements_revision"],
-        default_outcome="approved_requirements",
-        llm=qwen38_27b,
-    )
-    def review_requirements(self):
-        return json.dumps(self.state.prd, indent=2)
+    # @listen(or_(run_requirements_task_initial, run_requirements_task_revision))
+    # @human_feedback(
+    #     message=(
+    #         "Review the PRD. Reply exactly:\n"
+    #         "  'approve'         — accept and move on\n"
+    #         "  'revise: <text>'  — send back with the given changes\n"
+    #     ),
+    #     emit=["approved_requirements", "needs_requirements_revision"],
+    #     default_outcome="approved_requirements",
+    #     llm=qwen38_27b,
+    # )
+    # def review_requirements(self):
+    #     return json.dumps(self.state.prd, indent=2)
 
     # ───────────────────── Architecture ──────────────────────
 
@@ -166,11 +202,11 @@ class SoftwareDevelopmentFlow(Flow[SoftwareDevState]):
         wait=wait_exponential(multiplier=1, min=2, max=10),
         retry=retry_if_exception_type(_TRANSIENT),
     )
-    @listen("approved_requirements")
+    @listen("get_user_input")
+    # @listen("approved_requirements")
     def run_architecture_task_initial(self):
         """First architecture run, triggered by PRD approval. No feedback to consume."""
         self._call_architect(feedback="")
-
 
     @retry(
         stop=stop_after_attempt(3),
@@ -186,20 +222,24 @@ class SoftwareDevelopmentFlow(Flow[SoftwareDevState]):
             feedback = (last.feedback or "").strip()
         self._call_architect(feedback=feedback)
 
-
     def _call_architect(self, feedback: str):
         req = self.state.requirements
         if feedback:
             req += f"\n\nRevision feedback: {feedback}"
             self.state.revision_count += 1
 
-        result = ArchitectCrew(base_path=self.state.base_path).crew().kickoff(
-            inputs={
-                "project_name": self.state.project_name,
-                "requirements": req,
-                "prd": self.state.prd,
-                "prd_path": f"{self.state.base_path}/reports/requirements.md",
-            }
+        result = (
+            ArchitectCrew(base_path=self.state.base_path)
+            .crew()
+            .kickoff(
+                inputs={
+                    "project_name": self.state.project_name,
+                    "base_path": self.state.base_path,
+                    "requirements": req,
+                    "prd": self.state.prd,
+                    "prd_path": f"{self.state.base_path}/reports/requirements.md",
+                }
+            )
         )
         self.state.architecture_output = json.loads(result.raw)
 
@@ -213,105 +253,185 @@ class SoftwareDevelopmentFlow(Flow[SoftwareDevState]):
     def review_architecture(self):
         return json.dumps(self.state.architecture_output, indent=2)
 
-    # ──────────────────────── Engineering Manager ────────────────────
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
-        retry=retry_if_exception_type(_TRANSIENT),
-    )
-    @listen("approved")
-    def run_engineering_manager_task(self):
-        result = EngineeringManagerCrew(base_path=self.state.base_path).crew().kickoff(
-            inputs={
-                "project_name": self.state.project_name,
-                "requirements": self.state.requirements,
-                "openproject_project_slug": self.state.openproject_project_slug,
-            }
-        )
-        self.state.ticket_report = json.loads(result.raw)
-
-    # ──────────────────────── Development ────────────────────
-
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
-        retry=retry_if_exception_type(_TRANSIENT),
-    )
-    @listen(or_("run_engineering_manager_task", "needs_development_revision"))
-    def run_development_task(self):
-        print("Running development task...")
-        result = (
-            DeveloperCrew(base_path=self.state.base_path)
-            .crew()
-            .kickoff(
-                inputs={
-                    "project_name": self.state.project_name,
-                    "requirements": self.state.requirements,
-                    "architecture": self.state.architecture_output,
-                    "feedback": self.state.development_feedback,
-                    "tickets": self.state.ticket_report[
-                        "created"
-                    ],  # list of ticket IDs
-                }
-            )
-        )
-        self.state.development_output = json.loads(result.raw)
-
-    @listen(run_development_task)
-    @human_feedback(
-        message="Please review the implementation and provide feedback:",
-        emit=["approved_development", "needs_development_revision"],
-        default_outcome="approved_development",
-        llm=qwen38_27b,
-    )
-    def review_development(self):
-        return json.dumps(self.state.development_output, indent=2)
-    # ──────────────────────── Internal Review ────────────────
+    # # ──────────────────────── UX ────────────────────────
 
     # @retry(
     #     stop=stop_after_attempt(3),
     #     wait=wait_exponential(multiplier=1, min=2, max=10),
     #     retry=retry_if_exception_type(_TRANSIENT),
     # )
-    # # @start()
-    # @listen("approved_development")
-    # def run_review_task(self):
-    #     print("Running review task...")
+    # @listen("approved")
+    # def run_ux_task(self):
+    #     print("Running ui/ux task...")
     #     result = (
-    #         ReviewerCrew(base_path=self.state.base_path)
+    #         UXCrew(base_path=self.state.base_path)
     #         .crew()
     #         .kickoff(
     #             inputs={
     #                 "project_name": self.state.project_name,
+    #                 "base_path": self.state.base_path,
+    #                 "requirements": self.state.requirements,
     #                 "architecture": self.state.architecture_output,
     #                 "development": self.state.development_output,
     #             }
     #         )
     #     )
-    #     self.state.review_output = json.loads(result.raw)
+    #     self.state.ux_output = json.loads(result.raw)
 
-    # @router(run_review_task)
-    # def route_after_review(self):
-    #     status = self.state.review_output.get("approval_status", "changes_requested")
-    #     print(f"\nReview status: {status}")
-    #     if status == "approved_development":
-    #         return "proceed_to_deployment"
-    #     # Route back into development with the review's comments as feedback
-    #     comments = self.state.review_output.get("comments", [])
-    #     self.state.development_feedback = json.dumps(comments)
-    #     return "needs_development_revision"
+    # # ──────────────────────── Engineering Manager ────────────────────
+    # @retry(
+    #     stop=stop_after_attempt(3),
+    #     wait=wait_exponential(multiplier=1, min=2, max=10),
+    #     retry=retry_if_exception_type(_TRANSIENT),
+    # )
+    # @listen("get_user_input")
+    # def run_engineering_manager_task(self):
+    #     result = (
+    #         EngineeringManagerCrew(base_path=self.state.base_path)
+    #         .crew()
+    #         .kickoff(
+    #             inputs={
+    #                 "project_name": self.state.project_name,
+    #                 "base_path": self.state.base_path,
+    #                 "requirements": self.state.requirements,
+    #                 "architecture": self.state.architecture_output,
+    #                 "openproject_project_slug": "tourism-marketplace",  # self.state.openproject_project_slug,
+    #             }
+    #         )
+    #     )
+    #     self.state.ticket_report = json.loads(result.raw)
 
-    # ──────────────── Deployment Gate (mandatory) ─────────────
+    # # ──────────────────────── Development ────────────────────
+
+    # @retry(
+    #     stop=stop_after_attempt(3),
+    #     wait=wait_exponential(multiplier=1, min=2, max=10),
+    #     retry=retry_if_exception_type(_TRANSIENT),
+    # )
+    # @listen(or_("run_engineering_manager_task", "needs_development_revision"))
+    # def run_backend_development_task(self):
+    #     print("Running development task...")
+    #     result = (
+    #         DeveloperCrew(base_path=self.state.base_path)
+    #         .crew()
+    #         .kickoff(
+    #             inputs={
+    #                 "project_name": self.state.project_name,
+    #                 "base_path": self.state.base_path,
+    #                 "requirements": self.state.requirements,
+    #                 "architecture": self.state.architecture_output,
+    #                 "feedback": self.state.development_feedback,
+    #                 "tickets": self.state.ticket_report["created"]
+    #                 + self.state.ticket_report["skipped_existing"],
+    #             }
+    #         )
+    #     )
+    #     self.state.development_output = json.loads(result.raw)
+
+    # @listen(run_backend_development_task)
+    # @human_feedback(
+    #     message="Please review the implementation and provide feedback:",
+    #     emit=["approved_backend_development", "needs_development_revision"],
+    #     default_outcome="approved_backend_development",
+    #     llm=qwen38_27b,
+    # )
+    # def review_development(self):
+    #     return json.dumps(self.state.development_output, indent=2)
+
+    # # ──────────────────────── Mobile ─────────────────────
+
+    # @retry(
+    #     stop=stop_after_attempt(3),
+    #     wait=wait_exponential(multiplier=1, min=2, max=10),
+    #     retry=retry_if_exception_type(_TRANSIENT),
+    # )
+    # @listen("approved_backend_development")
+    # def run_mobile_development_task(self):
+    #     print("Running mobile development task...")
+    #     result = (
+    #         ReactNativeDeveloperCrew(base_path=self.state.base_path)
+    #         .crew()
+    #         .kickoff(
+    #             inputs={
+    #                 "project_name": self.state.project_name,
+    #                 "base_path": self.state.base_path,
+    #                 # "architecture": self.state.architecture_output,
+    #                 # "development": self.state.development_output,
+    #                 "tickets": [], # self.state.ticket_report["created"],
+    #             }
+    #         )
+    #     )
+    #     self.state.monitoring_output = json.loads(result.raw)
+
+    # # ──────────────────────── Monitoring ─────────────────────
+
+    # @retry(
+    #     stop=stop_after_attempt(3),
+    #     wait=wait_exponential(multiplier=1, min=2, max=10),
+    #     retry=retry_if_exception_type(_TRANSIENT),
+    # )
+    # @listen("run_mobile_development_task")
+    # def run_monitoring_task(self):
+    #     print("Running monitoring task...")
+    #     result = (
+    #         MonitorCrew(base_path=self.state.base_path)
+    #         .crew()
+    #         .kickoff(
+    #             inputs={
+    #                 "project_name": self.state.project_name,
+    #                 "base_path": self.state.base_path,
+    #                 # "architecture": self.state.architecture_output,
+    #                 # "development": self.state.development_output,
+    #             }
+    #         )
+    #     )
+    #     self.state.monitoring_output = json.loads(result.raw)
+
+    # # ──────────────────────── Fixer ────────────────
+
+    # @listen("get_user_input")
+    # def run_fixer_task(self):
+    #     results = run_pipeline(self.state.base_path)
+    #     self.state.fixer_output = json.loads(results.raw)
+
+    # # ──────────────────────── Testing ────────────────────────
+
+    # @retry(
+    #     stop=stop_after_attempt(3),
+    #     wait=wait_exponential(multiplier=1, min=2, max=10),
+    #     retry=retry_if_exception_type(_TRANSIENT),
+    # )
+    # @listen("run_fixer_task")
+    # def run_testing_task(self):
+    #     print("Running test generation task...")
+    #     result = (
+    #         TesterCrew(base_path=self.state.base_path)
+    #         .crew()
+    #         .kickoff(
+    #             inputs={
+    #                 "project_name": self.state.project_name,
+    #                 "base_path": self.state.base_path,
+    #                 # "requirements": self.state.requirements,
+    #                 # "architecture": self.state.architecture_output,
+    #                 # "development": self.state.development_output,
+    #                 # "monitoring": self.state.monitoring_output,
+    #                 # "fixer": self.state.fixer_output,
+    #             }
+    #         )
+    #     )
+    #     self.state.testing_output = json.loads(result.raw)
+
+    # # ──────────────── Deployment Gate (mandatory) ─────────────
 
     # @listen("proceed_to_deployment")
     # @human_feedback(
     #     message="Deployment is irreversible. Approve?",
     #     emit=["approved_deploy", "rejected_deploy"],
     #     default_outcome="rejected_deploy",
-    #     llm=qwen3coder,
+    #     llm=qwen38_27b,
     # )
     # def confirm_deployment(self):
-    #     return json.dumps(self.state.review_output, indent=2)
+    #     return json.dumps(self.state.fixer_output, indent=2)
 
     # @listen("rejected_deploy")
     # def on_deployment_rejected(self):
@@ -323,8 +443,7 @@ class SoftwareDevelopmentFlow(Flow[SoftwareDevState]):
     #     wait=wait_exponential(multiplier=1, min=2, max=10),
     #     retry=retry_if_exception_type(_TRANSIENT),
     # )
-    # @listen("approved_deploy")
-    # @start()
+    # @listen("run_testing_task")
     # def run_deployment_task(self):
     #     print("Running deployment task...")
     #     self.state.project_name = "sample-project"
@@ -335,64 +454,17 @@ class SoftwareDevelopmentFlow(Flow[SoftwareDevState]):
     #         .kickoff(
     #             inputs={
     #                 "project_name": self.state.project_name,
+    #                 "base_path": self.state.base_path,
     #                 "requirements": self.state.requirements,
     #                 "architecture": self.state.architecture_output,
     #                 "development": self.state.development_output,
+    #                 "monitoring": self.state.monitoring_output,
+    #                 "artifacts_dir": os.path.join(self.state.base_path, ".artifacts"),
+    #                 "CRANE_ARCH": "arm64",
     #             }
     #         )
     #     )
     #     self.state.deployment_output = json.loads(result.raw)
-
-    # ──────────────────────── Testing ────────────────────────
-
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
-        retry=retry_if_exception_type(_TRANSIENT),
-    )
-    @listen("approved_development")
-    # @listen(run_deployment_task)
-    def run_testing_task(self):
-        print("Running test generation task...")
-        self.state.project_name = "sample-project"
-        self.state.base_path = f"./{self.state.project_name}"
-        result = (
-            TesterCrew(base_path=self.state.base_path)
-            .crew()
-            .kickoff(
-                inputs={
-                    "project_name": self.state.project_name,
-                    "requirements": self.state.requirements,
-                    "architecture": self.state.architecture_output,
-                    "development": self.state.development_output,
-                    "review": self.state.review_output,
-                }
-            )
-        )
-        self.state.testing_output = json.loads(result.raw)
-
-    # # ──────────────────────── Monitoring ─────────────────────
-
-    # @retry(
-    #     stop=stop_after_attempt(3),
-    #     wait=wait_exponential(multiplier=1, min=2, max=10),
-    #     retry=retry_if_exception_type(_TRANSIENT),
-    # )
-    # @listen(run_testing_task)
-    # def run_monitoring_task(self):
-    #     print("Running monitoring task...")
-    #     result = (
-    #         MonitorCrew(base_path=self.state.base_path)
-    #         .crew()
-    #         .kickoff(
-    #             inputs={
-    #                 "project_name": self.state.project_name,
-    #                 "architecture": self.state.architecture_output,
-    #                 "development": self.state.development_output,
-    #             }
-    #         )
-    #     )
-    #     self.state.monitoring_output = json.loads(result.raw)
 
     # ──────────────────────── Persistence ────────────────────
 

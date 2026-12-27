@@ -204,18 +204,26 @@ source = { editable = "." }
 dependencies = [
     { name = "botocore" },
     { name = "crewai", extra = ["chromadb", "tools"] },
+    { name = "crewai-fs-plus" },
     { name = "litellm" },
     { name = "ollama" },
     { name = "openai" },
+    { name = "pillow" },
+    { name = "pymupdf" },
+    { name = "pytesseract" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "botocore", specifier = ">=1.43.13" },
     { name = "crewai", extras = ["chromadb", "tools"], specifier = ">=1.15.48" },
+    { name = "crewai-fs-plus", specifier = ">=0.1.0" },
     { name = "litellm", specifier = ">=1.85.1" },
     { name = "ollama", specifier = ">=0.6.2" },
     { name = "openai", specifier = ">=2.38.0" },
+    { name = "pillow", specifier = ">=12.2.0" },
+    { name = "pymupdf", specifier = ">=1.26.7" },
+    { name = "pytesseract", specifier = ">=0.3.13" },
 ]
 
 [[package]]
@@ -639,6 +647,19 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/10/c9/3fc0a1727ed215ce59697d01ed65931645e7a61e89d17e8fa9322feed375/crewai_core-1.15.48.tar.gz", hash = "sha256:4ef26a8a6f1ce50bc4a0bbc006b7a79ed7131c41d9c0d37dfa6e20f589e63bb9", size = 1325667, upload-time = "2026-12-02T17:28:05.721Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/83/35/2ca6d5125f244038a555f62d42e73b503d48b748be9d920bf9c4bd14b4d6/crewai_core-1.15.48-py3-none-any.whl", hash = "sha256:008ba0c258a5d27357f5e7a94171b982a49ecf9421f3ae1bfb3eb5d5a7e4d40b", size = 1324067, upload-time = "2026-12-02T17:28:03.774Z" },
+]
+
+[[package]]
+name = "crewai-fs-plus"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "crewai" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/10/05/c91bfe9b4da503d15e233863466ceff70ae4912aa9afe614d4dc357a3fd3/crewai_fs_plus-0.1.0.tar.gz", hash = "sha256:8799fa812695c19247060499f8936cb515adc978f6a229b2b8ccbfcb704c4f43", size = 16184, upload-time = "2026-01-05T10:24:04.077Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/87/89/3c7d305eb5199b71b0492e1409c849cc659f1601eb1b1dd2d8a0a01564a0/crewai_fs_plus-0.1.0-py3-none-any.whl", hash = "sha256:a398ab029bf1078be6eab1184dff190f4769ecaba4a1e7e39ccbfb53fef1f33c", size = 14355, upload-time = "2026-01-05T10:24:03.085Z" },
 ]
 
 [[package]]
@@ -3156,6 +3177,19 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/b6/6d/f94028646d7bbe6d9d873c47ee7c246f2d29129d253f0d96cb6fcab70733/pyreadline3-3.5.6.tar.gz", hash = "sha256:61e53218b99656091ddb077df9e71f25850e72e030b6183b39c9b7e6e4f4a9bf", size = 100368, upload-time = "2026-05-14T17:55:04.471Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f7/5e/35c856e186b74678c24927847ad9895a51f1bc02a0c6126477a6c6040064/pyreadline3-3.5.6-py3-none-any.whl", hash = "sha256:8449b734232e42a5dcd74048e39b60db2839a4c38cf3ae2bf7707d58b5389c0d", size = 85243, upload-time = "2026-05-14T17:55:03.262Z" },
+]
+
+[[package]]
+name = "pytesseract"
+version = "0.3.13"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "packaging" },
+    { name = "pillow" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/9f/a6/7d679b83c285974a7cb94d739b461fa7e7a9b17a3abfd7bf6cbc5c2394b0/pytesseract-0.3.13.tar.gz", hash = "sha256:4bf5f880c99406f52a3cfc2633e42d9dc67615e69d8a509d74867d3baddb5db9", size = 17689, upload-time = "2024-08-16T02:33:56.762Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7a/33/8312d7ce74670c9d39a532b2c246a853861120486be9443eebf048043637/pytesseract-0.3.13-py3-none-any.whl", hash = "sha256:7a99c6c2ac598360693d83a416e36e0b33a67638bb9d77fdcac094a3589d4b34", size = 14705, upload-time = "2024-08-16T02:36:10.09Z" },
 ]
 
 [[package]]

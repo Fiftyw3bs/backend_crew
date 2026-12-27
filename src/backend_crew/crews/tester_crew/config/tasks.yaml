@@ -1,179 +1,374 @@
 test_strategy_task:
   description: >
-    Analyze the NestJS project at `./{project_name}/` and produce a comprehensive
-    test strategy document at `./{project_name}/reports/test-strategy.md`.
+    Analyze the repository at `{base_path}/` and produce:
+      • `{base_path}/reports/packages.json` (machine-readable manifest)
+      • `{base_path}/reports/test-strategy.md` (human-readable plan)
+    Your **final message** must be the manifest JSON only — no prose,
+    no commentary, no markdown fences.
 
-    **Process:**
-    0. **Read `.gitignore`** at `./{project_name}/.gitignore`. Store all patterns.
-       Also always ignore: `node_modules/`, `dist/`, `build/`, `.git/`, `coverage/`, `*.log`.
-    1. Use `DirectoryReadTool` to scan `src/` and understand the module hierarchy.
-       Skip any file or folder that matches a `.gitignore` pattern or the always-ignore list.
-    2. Read `package.json` to identify testing dependencies (jest, supertest, etc.).
-    3. For each significant module, determine:
-       - **test_type**: `unit`, `integration`, or `both`
-       - **priority**: `critical`, `high`, `medium`, `low` (based on business logic density)
-       - **mocking_strategy**: what to mock (repositories, HTTP services, queues, etc.)
-       - **edge_cases**: specific scenarios to cover (null inputs, race conditions, auth failures, etc.)
-       - **fixtures_needed**: shared test data or setup required
-    4. Identify cross-cutting concerns (guards, interceptors, pipes, filters) and specify
-       how they should be tested (isolated unit tests vs. integration via controllers).
-    5. Recommend shared utilities under `test/utils/` or `test/helpers/` if needed.
-    6. Write the strategy as a Markdown file with the following structure:
+    **Step A — Detect workspace tooling.**
+    0. Read root `.gitignore`; store its patterns. As you discover each
+       package, read that package's `.gitignore` too.
+    1. Read root `package.json`, `pnpm-workspace.yaml`, `lerna.json`,
+       `nx.json`, `turbo.json`, `rush.json` (whichever exist).
+    2. Expand the workspace globs into an explicit list of every directory
+       that contains a `package.json` (excluding `node_modules`).
 
-    ```markdown
-    # Test Strategy for {project_name}
+    **Step B — Per-package reconnaissance.**
+    3. For each package directory P, determine:
+       - `name`: the `name` field from its package.json (or its path
+         if unnamed).
+       - `path`: monorepo-relative path.
+       - `framework`: `nestjs`, `express`, `fastify`, `react`, `vue`,
+         `svelte`, `types-only`, `docs`, `cli`, `unknown`.
+       - `testRunner`: `jest` | `vitest` | `mocha` | `node:test` | `ava`
+         | `none`.
+         Detection order:
+           a. `jest` in devDeps or a `jest.config.*` / `jest` field in
+              package.json → `jest`.
+           b. `vitest` in devDeps or a `vitest.config.*` / `vite.config.*`
+              with `test:` block → `vitest`.
+           c. `mocha` in devDeps or `.mocharc.*` → `mocha`.
+           d. `ava` in devDeps or `ava.config.*` → `ava`.
+           e. Node >= 18 and package has `"test": "node --test"`
+              (or similar) → `node:test`.
+           f. otherwise → `none`.
+       - `hasOwnJestConfig`: true if `jest.config.{js,ts,cjs,mjs}` exists
+         in P (or the `jest` field exists in P's package.json).
+       - `hasOwnTestScript`: true if P's `package.json` has a `test`
+         script.
+       - `testTargets`: every script key in P's package.json that starts
+         with `test` and is not `test` itself (e.g. `test:e2e`,
+         `test:integration`) plus the base `test` if it exists.
+       - `existingTests`: every `*.spec.ts`, `*.test.ts`, `*.spec.tsx`,
+         `*.test.tsx`, `*.spec.js`, `*.test.js` under P, **excluding**
+         `node_modules`, `dist`, `build`, `coverage`.
+       - `sourceFiles`: every `.ts` / `.tsx` / `.js` / `.jsx` file under
+         P's `src/` (or P's root if no `src/`), excluding test files,
+         `node_modules`, `dist`, `build`, `coverage`.
+       - `skip`: true when the package is `types-only`, `docs`, or the
+         strategy decides it needs no runtime tests (record your reason
+         in the markdown).
 
-    ## Project Overview
-    - **Framework**: NestJS
-    - **Test Runner**: Jest
-    - **Modules Count**: 5
+    **Step C — Strategy document (hierarchical).**
+    4. Write `reports/test-strategy.md` with this structure:
+       ```markdown
+       # Monorepo Test Strategy
 
-    ## Shared Infrastructure
-    - `test/utils/create-testing-module.ts` – shared Test.createTestingModule factory
-    - `test/mocks/repository.mock.ts` – generic repository mock
-    - `test/fixtures/users.fixtures.ts` – reusable user test data
+       ## Workspace
+       - Tool: <nx | turbo | pnpm | yarn | npm | none>
+       - Packages: N
 
-    ## Module Strategies
+       ## Root Concerns
+       - Shared test utilities: <location>
+       - Cross-package integration tests: <pairs>
+       - Coverage aggregation: <policy, e.g. weighted by LOC>
 
-    ### user (Priority: critical)
+       ## Package: apps/api
+       - Framework: NestJS
+       - Test runner: jest (own config: yes)
+       - Test targets: test, test:e2e
+       - Recommended command: npx nx run api:test
+       - Modules:
+         ### user (Priority: critical)
+         #### src/user/user.service.ts → test/user/user.service.spec.ts
+         - Test Type: unit
+         - Mock Deps: UserRepository, ConfigService
+         - Edge Cases: empty input, duplicate email, …
+       - Coverage target: lines ≥ 80%, branches ≥ 70%
 
-    #### src/user/user.service.ts → test/user/user.service.spec.ts
-    - **Test Type**: unit
-    - **Mock Dependencies**: `UserRepository`, `ConfigService`
-    - **Edge Cases**:
-      - user not found throws `NotFoundException`
-      - duplicate email throws `ConflictException`
-      - password hashing before save
+       ## Package: packages/shared-types
+       - Skipped: types-only package, no runtime code.
+       ```
 
-    #### src/user/user.controller.ts → test/user/user.controller.spec.ts
-    - **Test Type**: unit
-    - **Mock Dependencies**: `UserService`
-    - **Edge Cases**:
-      - invalid DTO triggers `ValidationPipe`
-      - unauthorized access returns 401
+    **Step D — Write `packages.json`.**
+    5. Write `{base_path}/reports/packages.json` with **exactly** this
+       shape:
+       ```json
+       {
+         "tool": "nx",
+         "rootTestCommand": "npx nx run-many -t test --all",
+         "packages": [
+           {
+             "name": "@myorg/api",
+             "path": "apps/api",
+             "framework": "nestjs",
+             "testRunner": "jest",
+             "hasOwnJestConfig": true,
+             "hasOwnTestScript": true,
+             "testTargets": ["test", "test:e2e"],
+             "existingTests": ["test/user/user.service.spec.ts"],
+             "sourceFiles": ["src/user/user.service.ts", "src/user/user.controller.ts"],
+             "skip": false
+           }
+         ]
+       }
+       ```
 
-    ## Integration Tests
-    - **Recommended**: true
-    - **Entry Point**: `test/app.e2e-spec.ts`
-    - **Coverage Targets**: lines ≥ 80%, branches ≥ 70%, functions ≥ 80%
-    ```
+    **Commit**
+    6. **git commit** via `mcp-server-git`.
 
-    7. Ensure the strategy is concrete enough that the test_generator can follow it
-       without making further architectural decisions.
-    8. Save the final document to `./{project_name}/reports/test-strategy.md`.
-  expected_output: "A comprehensive Markdown test strategy saved to `./{project_name}/reports/test-strategy.md`."
+    **Step F — Emit the manifest as JSON.**
+    7. Your **final message** is the JSON above, unmodified. Do NOT wrap
+       it in a code fence. Do NOT add commentary. Start with `{` and end
+       with `}`.
+  expected_output: >
+    A valid `PackagesManifest` JSON object. The two files under
+    `reports/` are a side effect; the JSON is what the crew consumes.
   agent: test_strategist
+
 
 test_generation_task:
   description: >
-    Generate unit and integration tests for the NestJS backend in `./{project_name}/`,
-    placing all test files inside `./{project_name}/test/`.
+    Generate tests for every non-skipped package in the manifest.
 
-    **Process:**
-    1. **MANDATORY FIRST STEP:** Read `./{project_name}/reports/test-strategy.md` produced by
-      the test_strategist. You MUST follow the strategy exactly.
-    2. Use `DirectoryReadTool` to scan all `.ts` files under `src/` (excluding `*.spec.ts`).
-      Skip any file or folder that matches a `.gitignore` pattern or the always-ignore list.
-    3. Cross-reference discovered files with the strategy. Only generate tests for files
-      listed in the strategy. If a file is not in the strategy, skip it.
-    4. For each source file, map it to a corresponding test file under `test/` preserving sub‑paths:
-      - Example: `src/user/user.service.ts` → `test/user/user.service.spec.ts`
-      - Example: `src/auth/guards/jwt.guard.ts` → `test/auth/guards/jwt.guard.spec.ts`
-    5. Follow the mocking_strategy and edge_cases specified in the strategy.
-    6. Follow NestJS testing conventions: `Test.createTestingModule`, mock providers, use `jest`.
-    7. If a test file already exists under `test/`, **do not** overwrite it – skip generation for that file.
-    8. Use `FileWriterTool` to write new test files, automatically creating any missing sub‑directories inside `test/`.
-    9. Ensure generated tests cover the edge_cases listed in the strategy with meaningful assertions.
-    10. Ensure package.json is updated with the necessary test dependencies
-    11. After writing all tests, create a report of the modules, for which test files have been generated:
-    12. Save the final document to `./{project_name}/reports/test-generation-report.md`.
-  expected_output: "A comprehensive Markdown of test files generated saved to `./{project_name}/reports/test-generation-report.md`."
+    **Inputs (already in context):** the `PackagesManifest` from the
+    previous task. Also read `{base_path}/reports/test-strategy.md`
+    for per-package guidance.
+
+    **Process — for EACH package where `skip == false` and
+    `testRunner != "none"`:**
+    1. Read that package's section of `test-strategy.md`. Follow it
+       exactly (priorities, mocking strategy, edge cases).
+    2. Determine the test output directory using, in preference order:
+       a. the existing `test/` folder inside the package, if present;
+       b. the existing `__tests__/` convention, if present;
+       c. else create `<package>/test/` mirroring `<package>/src/`.
+    3. For each source file in `sourceFiles` that the strategy marks as
+       needing tests, map:
+         `<pkg>/src/X.ts`  →  `<pkg>/test/X.spec.ts`
+       preserving sub-paths.
+    4. If the target spec file **already exists** → do NOT overwrite.
+       Append the target path to `skipped_existing` and move on.
+    5. Write the spec file with `FileWriterTool`. Use a path
+       **relative to the monorepo root** (e.g.
+       `apps/api/test/user/user.service.spec.ts`). Create missing
+       sub-directories implicitly by writing the file.
+    6. Write **runner-appropriate** code:
+       - jest       → `describe/it/expect`, `@nestjs/testing`,
+                      `jest.fn()`, `jest.spyOn()`
+       - vitest     → `describe/it/expect`, `vitest`, `vi.fn()`
+       - mocha      → `describe/it`, `chai.expect`, `sinon.stub()`
+       - node:test  → `test(...)` from `node:test`, `assert`
+       - ava        → `import test from 'ava'`, `t.is`, `t.throws`
+    7. **Dependencies:** if the generated test imports a package that
+       is not in that package's `devDependencies`, add the missing
+       dependency to **that package's** `package.json` — never the root.
+       For jest add `jest`, `ts-jest`, `@types/jest`. For vitest add
+       `vitest`. Do **not** run installs; the runner task will.
+
+    **Report.**
+    8. Write `{base_path}/reports/test-generation-report.md`
+       grouped by package, with `### Generated` and
+       `### Skipped (already exists)` subsections.
+
+    **8a. git commit** via `mcp-server-git`.
+
+    **Final message — emit JSON only.**
+    9. Emit:
+       ```json
+       {
+         "packages_processed": ["apps/api", "packages/shared-utils"],
+         "generated_tests": [
+           {
+             "package": "apps/api",
+             "source_file": "apps/api/src/user/user.service.ts",
+             "test_file": "apps/api/test/user/user.service.spec.ts"
+           }
+         ],
+         "skipped_existing": ["apps/api/test/auth/auth.service.spec.ts"]
+       }
+       ```
+       No code fences, no prose.
+  expected_output: >
+    A valid `TestGenerationReport` JSON object. The markdown report is a
+    side effect.
   agent: test_generator
 
 
 test_execution_and_fixing_task:
   description: >
-    Execute Jest tests inside a sandbox container using the MCP sandbox server,
-    fix failing tests, and re-run until all tests pass or no further fixes are
-    possible. Tests live in `./{project_name}/test/`.
+    Execute every test target of every testable package inside the
+    sandbox, fix failures, and re-run until green. Emit a
+    `TestExecutionReport` JSON as the final message.
 
-    **Pre-workflow:**
-    0. Read `./{project_name}/.gitignore`; store its patterns.
+    **Pre-workflow (host side).**
+    0. Read `{base_path}/reports/packages.json` and the root
+       `.gitignore` plus each package's `.gitignore`.
 
-    **Execution (sandbox):**
-    1. Initialize container `timbru31/node-alpine-git:latest`.
-    2. `copy_project` into `/tmp/{project_name}`. If the tool reports
-       `failed to extract tar archive: command exited with code 2`, treat it
-       as **non-fatal** and continue — this is expected for this project.
-    2a. git config --global --add safe.directory /tmp/sample-project
-    3. `cd /tmp/{project_name} && npm install`.
-    4. If `/tmp/{project_name}/jest.config.js` is absent, write:
-       module.exports = {
-         preset: 'ts-jest',
-         testEnvironment: 'node',
-         roots: ['<rootDir>/test'],
-         testRegex: '\\.spec\\.ts$',          // NOT '.*\.spec\.ts$'
-         moduleNameMapper: { '^src/(.*)$': '<rootDir>/src/$1' }
-       };
-    5. Run: `cd /tmp/{project_name} && npm test -- --json --outputFile=test-results.json --coverage`
-       Record exit code.
-    6. `copy_file` `test-results.json` and the coverage report to
-       `./{project_name}/reports/`.
+    **Sandbox setup.**
+    1. **Reuse or create the container.**
+       - If `{base_path}/container_id.txt` exists and is non-empty,
+         read it as `container_id`.
+       - Otherwise:
+         - Detect native deps by scanning every `package.json` for
+           any of: `bcrypt`, `sharp`, `canvas`, `@swc/core`, `node-gyp`,
+           `puppeteer`, `@napi-rs/*`, `better-sqlite3`, `bcryptjs`.
+         - Choose the image:
+             * native deps found  → `node:20-bookworm`  (glibc + build tools)
+             * none found         → `timbru31/node-alpine-git:latest`
+         - `sandbox_initialize` with that image.
+         - `copy_project` into `/tmp/{project_name}`.
+           Ignore `failed to extract tar archive: command exited with code 2`.
+         - Save the id to `/tmp/{base_path}/container_id.txt`, then
+           `copy_file_from_sandbox` it back to
+           `{base_path}/container_id.txt`.
+       - All subsequent commands must be prefixed with
+         `cd /tmp/{project_name} &&`.
 
-    **Fixing loop (max 5 iterations):**
-    7.  Read `test-results.json`.
-    8.  All green → go to Teardown.
-    9.  For each failure classify the cause:
-        a. **Test bug** (wrong assertion, missing mock, stale snapshot)
-           → edit the corresponding `test/**/*.spec.ts` in the sandbox.
-        b. **Source bug** (the failing spec clearly exercises a real defect
-           in `src/**`) → edit the minimal source file in `src/**`.
-        Do not read files matched by `.gitignore` or the always-ignore list.
-    10. Apply the minimal change.
-    11. **Enumerate modifications** inside the sandbox:
-        `git -C /tmp/{project_name} status --porcelain`
-        (fall back to `diff -rq /tmp/{project_name} ./{project_name}` if the
-        project is not a git repo).
-    12. **Copy each modified file back** with `copy_file`, preserving its
-        relative path under `./{project_name}/`. Do this even if the run
-        is not yet green — partial fixes must be preserved.
-    13. Re-run step 5 and repeat 7–13.
+    2. **Snapshot for safe diffing.**  **(fix #3)**
+       ```json
+       {"name":"sandbox_exec","arguments":{"container_id":"<id>","commands":["cd /tmp && cp -a {project_name} {project_name}.orig && git config --global --add safe.directory /tmp/{project_name} || true"]}}
+       ```
+       This runs **before any edits** and is the fallback baseline for
+       step 13 when the sandbox copy is not a git repo.
 
-    **Teardown:**
-    14. Write `./{project_name}/reports/test-report.md` (human-readable
-        summary) and copy it back.
-    15. Enumerate changed files in the sandbox. Run:
-          cd /tmp/{project_name} &&
-          git status --porcelain=v1 -uall -- . ':(exclude)node_modules' ':(exclude)**/node_modules' \
-            | awk '
-                /^R/ { sub(/.* -> /, ""); print; next }   # renames -> new path
-                { sub(/^... /, ""); print }
-              ' \
-            | awk '!/^node_modules\// && !/\/node_modules\//'   # belt-and-suspenders
+    3. **Install dependencies** (idempotent):
+       ```json
+       {"name":"sandbox_exec","arguments":{"container_id":"<id>","commands":["cd /tmp/{project_name} && <INSTALL_CMD>"]}}
+       ```
+       Where `<INSTALL_CMD>` is chosen from the lockfile:
+       `npm ci` | `pnpm install --frozen-lockfile` |
+       `yarn install --immutable` | `bun install --frozen-lockfile`.
+       If the project has no workspace tooling and no root install
+       script, install per package:
+       ```
+       for p in <package paths>; do (cd /tmp/{base_path}/$p && <INSTALL_CMD>); done
+       ```
 
-      This yields one relative path per line (renames resolved to the new name,
-      paths with spaces preserved, untracked directories expanded).
+    **Per-package test config (fix #5, #6, #17).**
+    4. For each package P in `packages.json.packages` with
+       `skip == false` and `testRunner != "none"`:
+       - **Ensure runner deps and script exist.** If the package has
+         no `test` script or is missing the runner dependency, edit
+         P's `package.json` (via `write_file_sandbox`):
+           * jest → add `jest`, `ts-jest`, `@types/jest` to
+             `devDependencies`, add `"test": "jest"`.
+           * vitest → add `vitest` and `"test": "vitest run"`.
+           * mocha → add `mocha`, `chai`, `ts-node` and
+             `"test": "mocha"`.
+           * node:test → add `"test": "node --test"`.
+           * ava → add `ava` and `"test": "ava"`.
+       - **Ensure Jest config (Jest only).** If `hasOwnJestConfig` is
+         false, write `<pkg>/jest.config.js`:
+         ```js
+         module.exports = {
+           preset: 'ts-jest',
+           testEnvironment: 'node',
+           roots: ['<rootDir>/test'],
+           testRegex: '\\.spec\\.ts$',
+           moduleNameMapper: <MAPPER>,
+         };
+         ```
+         `<MAPPER>` is derived from that package's `tsconfig.json`
+         `compilerOptions.paths`:
+           * `{"@/*": ["src/*"]}` → `{"^@/(.*)$": "<rootDir>/src/$1"}`
+           * no `paths` found   → `{"^src/(.*)$": "<rootDir>/src/$1"}`
+         For Vitest, add an `alias` block to `vite.config.*` in the
+         same way.
+    5. After editing any `package.json`, re-run `<INSTALL_CMD>` (step 3)
+       once so newly-added dev deps are actually installed.
 
-      For EACH path P from that list:
-        i.   SKIP if P is "" , a directory (test -d), starts with node_modules/ or
-            .git/, or if git check-ignore -q P succeeds (when git is available;
-            otherwise match against the patterns stored in step 0).
-        ii.  Call copy_file_from_sandbox with
-              source      = /tmp/{project_name}/P
-              destination = ./{project_name}/P
-            (create the destination's parent directories first if needed).
-        iii. On failure: append {path, error} to a failures list and CONTINUE
-            the loop — never abort the batch.
-        iv.  Record every successfully-copied path so step 16 can report it in
-            `modified_files[]`.
-    16. Stop the container.
+    **Run loop — attempt 0 (orchestrator fast-path).**
+    6. If `packages.json.tool` is one of `nx | turbo | pnpm | yarn | npm`,
+       run the orchestrator with per-target passthrough:
+       ```
+       nx     →  npx nx run-many -t test --all --parallel=3 -- --json --outputFile=test-results.json --coverage
+       turbo  →  npx turbo run test -- --json --outputFile=test-results.json --coverage
+       pnpm   →  pnpm -r --if-present test -- --json --outputFile=test-results.json --coverage
+       yarn   →  yarn workspaces foreach -pt run test --json --outputFile=test-results.json --coverage
+       npm    →  npm run test --workspaces --if-present -- --json --outputFile=test-results.json --coverage
+       ```
+       Then check for each package P with `testRunner == "jest"`:
+       does `<pkg>/test-results.json` exist? If **any** package's
+       JSON is missing → the orchestrator cannot be told to emit
+       machine-readable output; fall back to attempt 1 below for
+       **all** packages and all targets.
 
-    **Output:** call `output_json` with the keys listed in
-    `expected_output`.
+    **Run loop — attempt 1 (direct per-package per-target; reliable).**  **(fix #2, #7)**
+    7. For each package P with `skip == false` and
+       `testRunner != "none"`, for each `target` in
+       `P.testTargets` (run `test` first, then extras like
+       `test:e2e`), run the runner directly:
+       ```
+       cd /tmp/{base_path}/<P.path>
+       <runner_cmd> --json --outputFile=test-results-<target>.json --coverage
+       ```
+       Where `<runner_cmd>` per runner:
+         * jest      → `npx jest --config <config or default>`
+         * vitest    → `npx vitest run --reporter=json --outputFile=test-results-<target>.json --coverage`
+         * mocha     → `npx mocha --reporter json > test-results-<target>.json`
+         * node:test → `node --test --test-reporter=json > test-results-<target>.json`
+         * ava       → `npx ava --tap > test-results-<target>.json`
+       If a target's script isn't defined but its runner is, run the
+       runner with its default config; otherwise skip that target
+       (record the reason in the markdown report).
+
+    **Collect results.**
+    8. Copy each produced JSON + coverage file to
+       `{base_path}/reports/<P.path>/` via `copy_file`.
+
+    **Fixing loop (max 5 iterations).**
+    9. Read every `test-results-*.json`. If all exit cleanly (0 failed
+       tests across all packages and targets) → go to step 12.
+    10. For each failure, classify:
+        - **Test bug** → edit the failing spec inside the **same
+          package** (`<pkg>/test/**/*.spec.ts`).
+        - **Source bug** → edit the minimal `src/**` file inside the
+          **same package**.
+        **Never** cross package boundaries. **Never** delete a spec,
+        comment out an assertion, or add `.skip` / `xdescribe` /
+        `xit`. If you cannot fix it, record it in
+        `unresolved_errors[]` and continue.
+    11. After applying fixes for this iteration, re-run step 7 (and
+        step 8). Increment `iterations`.
+
+    **Copy-back (before teardown — do this even if step 11 left
+    unresolved errors).**
+    12. Enumerate modified files:  **(fix #3, #18)**
+        ```
+        cd /tmp/{project_name} &&
+        ( git status --porcelain=v1 -uall -- . \
+            ':(exclude)node_modules' ':(exclude)**/node_modules' \
+            ':(exclude).nx' ':(exclude).turbo' \
+          || diff -rq /tmp/{project_name}.orig /tmp/{project_name} \
+               | awk '/^Files/ {print $4}' )
+        | awk '/^R/ {sub(/.* -> /,""); print; next} {sub(/^... /,""); print}'
+        | awk '!/^node_modules\// && !/\/node_modules\//'
+        ```
+        For EACH returned path P (monorepo-relative):
+          i.   Skip `""`, directories, `node_modules/…`, `.git/`,
+               `.nx/`, `.turbo/`, and anything `git check-ignore -q P`
+               confirms is ignored.
+          ii.  `copy_file_from_sandbox`
+                 source      = `/tmp/{base_path}/P`
+                 destination = `{base_path}/P`
+               Create the destination's parent directories first.
+          iii. On failure: append `{path, error}` and **continue**.
+          iv.  Record each successfully-copied path in
+               `modified_files[]`.
+
+    **Teardown.**
+    13. Write `{base_path}/reports/test-report.md` with per-package
+        sections, per-iteration fixes, and final status. Copy it back.
+    14. Aggregate coverage into
+        `{base_path}/reports/coverage-summary.json` by merging each
+        package's `coverage-final.json` (simple average of the line /
+        branch / function percentages; document the policy in the
+        markdown report).
+    15. `sandbox_stop` on the container. Truncate
+        `{base_path}/container_id.txt` on the host.
+    
+
+    **15a. git commit** via `mcp-server-git`.
+
+    **Emit JSON — final message.**
+    16. Emit a `TestExecutionReport` with all fields populated,
+        including `packages_tested[]` and `failures[].package`. Do
+        not use code fences; start with `{` and end with `}`.
   expected_output: >
-    A valid JSON object containing `passed`, `num_total_tests`,
-    `num_passed`, `num_failed`, `failures[]`, `coverage`,
-    `command_executed`, `exit_code`, `fixed_errors[]`,
-    `unresolved_errors[]`, and `modified_files[]` (all paths relative to
-    the project root).
+    A valid `TestExecutionReport` JSON with `passed`, `num_total_tests`,
+    `num_passed`, `num_failed`, `failures[]`, `coverage`, `command_executed`,
+    `exit_code`, `fixed_errors[]`, `unresolved_errors[]`, `modified_files[]`,
+    and `packages_tested[]`.
   agent: test_runner

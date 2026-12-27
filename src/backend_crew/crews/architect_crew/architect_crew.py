@@ -4,11 +4,13 @@ from typing import List
 from crewai import LLM, Agent, Crew, Task
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.project import CrewBase, agent, crew, task
-from crewai_tools import DirectoryReadTool, FileReadTool, FileWriterTool
+from crewai_fs_plus import DirectoryReadTool
+from crewai_tools import FileReadTool, FileWriterTool
 
 from backend_crew.crews.guardrail import valid_architecture, valid_json_syntax
 from backend_crew.crews.llms import deepseek, qwen38_27b
 from backend_crew.crews.schema import ArchitectureDesign
+from backend_crew.mcps.git import architect
 from backend_crew.skills.brainstorming import brainstorming_skills
 from backend_crew.skills.nestjs import activated_nestjs_skills
 from backend_crew.skills.nodejs import nodejs_skills
@@ -29,7 +31,8 @@ class ArchitectCrew:
         self.file_writer = FileWriterTool()
         self.file_reader = FileReadTool()
         self.dir_reader = DirectoryReadTool(
-            directory=base_path
+            directory=base_path,
+            blacklist=["**/node_modules/**", ".git/**", ".nx/**", ".pnpm/**"],
         )  # will be updated via inputs
 
         # LLM setup (customize as needed)
@@ -39,12 +42,13 @@ class ArchitectCrew:
     def architect(self) -> Agent:
         return Agent(
             config=self.agents_config["architect"],
-            tools=[self.file_reader, self.file_writer, self.dir_reader], # , rag_tool],
+            tools=[self.file_reader, self.file_writer, self.dir_reader],  # , rag_tool],
             verbose=True,
             allow_delegation=False,
+            mcps=[architect],
             max_iter=100,
             llm=self.llm,
-            skills=brainstorming_skills + nodejs_skills + activated_nestjs_skills
+            skills=brainstorming_skills + nodejs_skills + activated_nestjs_skills,
         )
 
     @task
@@ -52,7 +56,7 @@ class ArchitectCrew:
         return Task(
             config=self.tasks_config["architecture_task"],
             agent=self.architect(),
-            output_json=ArchitectureDesign,   # this already enforces the schema
+            output_json=ArchitectureDesign,  # this already enforces the schema
             guardrails=[valid_json_syntax],  # ← delete: redundant + wrong
             guardrail_max_retries=0,
         )

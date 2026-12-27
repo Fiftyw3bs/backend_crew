@@ -5,12 +5,14 @@ from typing import List, Tuple
 from crewai import Agent, Crew, Task, TaskOutput
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.project import CrewBase, agent, crew, task
-from crewai_tools import DirectoryReadTool, FileReadTool, FileWriterTool
+from crewai_fs_plus import DirectoryReadTool
+from crewai_tools import FileReadTool, FileWriterTool
 
 from backend_crew.crews.guardrail import valid_json_syntax
 from backend_crew.crews.llms import qwen38_27b
 from backend_crew.crews.schema import ProductRequirementsDocument
-from backend_crew.tools.rag import rag_tool
+from backend_crew.mcps.git import requirements
+from backend_crew.tools.rag import cbn_rag_tool
 
 
 @CrewBase
@@ -21,17 +23,19 @@ class RequirementsEngineerCrew:
     def __init__(self, base_path: str = "./sample-project"):
         self.base_path = base_path
         self.file_reader = FileReadTool(base_path=base_path)
-        self.dir_reader = DirectoryReadTool(directory=base_path)
+        self.dir_reader = DirectoryReadTool(directory=base_path, blacklist=["**/node_modules/**", ".git/**", ".nx/**", ".pnpm/**"])
         self.file_writer = FileWriterTool(base_path=base_path)
 
     @agent
     def requirements_engineer(self) -> Agent:
         return Agent(
             config=self.agents_config["requirements_engineer"],
-            tools=[self.file_reader, self.dir_reader, self.file_writer, rag_tool],
+            tools=[self.file_reader, self.dir_reader, self.file_writer, cbn_rag_tool],
             allow_delegation=False,
             llm=qwen38_27b,          # strongest reasoning model for elicitation
             max_iter=30,
+            mcps=[requirements],
+            respect_context_window=True,  # key: automatic context overflow handling
             verbose=True,
         )
 

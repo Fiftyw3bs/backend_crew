@@ -4,3 +4,4 @@ lib/
 .DS_Store
 node_modules
 sample*
+projects*

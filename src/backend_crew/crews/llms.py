@@ -7,6 +7,7 @@ qwen38_27b = LLM(
     base_url="http://localhost:11434/v1",
     api_key="ollama",
     temperature=0.7,
+    timeout=1800,
     context_window_size=262144,
 )
 
@@ -15,7 +16,7 @@ qwen3coder = LLM(
     base_url="http://localhost:11434/v1",
     api_key="ollama",
     temperature=0.7,
-    timeout=100,
+    timeout=1800,
     context_window_size=262144,
 )
 

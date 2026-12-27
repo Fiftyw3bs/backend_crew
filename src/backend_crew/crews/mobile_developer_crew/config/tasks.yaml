@@ -1,0 +1,295 @@
+
+ux_discovery_task:
+  description: >
+    Discover the UX handoff package and workspace layout BEFORE
+    implementation starts. Produce a compact manifest at
+    `{base_path}/reports/ux-manifest.json` so the developer can
+    read only the files relevant to each screen/component without loading
+    the entire UX package into context.
+
+    **Step 1 — Detect workspace layout.**
+    Use `DirectoryReadTool` on `{base_path}/`. Check for:
+    - `pnpm-workspace.yaml`, `turbo.json`, `nx.json`, `lerna.json`
+    - `workspaces` field in `package.json`
+    - `apps/` or `packages/` subdirectories
+
+    If monorepo: For each package candidate (apps/*, packages/*):
+        deps = package.json .dependencies  (NOT devDependencies, NOT transitive)
+        is_rn   = "expo" in deps  or  "react-native" in deps
+        is_web  = ("next" in deps or "vite" in deps or "react-dom" in deps
+                  or "react-scripts" in deps)
+        rn_app  = is_rn and not ("react-dom" in deps and "expo" not in deps)
+
+      If exactly one rn_app   -> rn_app_root = that package
+      If zero rn_app          -> rn_app_root = "apps/mobile" (proposed),
+                                  rn_app_initialized = false  (developer scaffolds)
+      If >1 rn_app            -> prefer the one with app.json/app.config.ts,
+                                  record others in open_questions
+                                  
+    If single project: the RN app root is `{base_path}/`.
+
+    Record `workspace_layout` ("monorepo" | "single") and
+    `rn_app_root` (relative path).
+
+    **Step 2 — Check UX artifact availability.**
+    Check whether `<rn_app_root>/ux/` or `{base_path}/ux/` exists.
+    If not, set `ux_present: false` and stop — the developer will fall
+    back to the architecture document alone.
+
+    **Step 3 — Read only the SMALL entry points.**
+    Read:
+    - `ux/99-handoff-index.md` — the developer entry point
+    - `ux/02-screen-inventory.md` — the screen list
+    Do NOT read screen specs, component briefs, or the API map in full
+    yet. Extract only paths and reference structure.
+
+    **Step 4 — Build the manifest.**
+    For each screen in `02-screen-inventory.md`, record:
+    - `name`, `route`, `platforms`
+    - `spec_file` — path to `ux/07-screens/<file>.md` (derive from the
+      inventory row; if unnamed, slug the screen name)
+    - `component_groups` — the component groups the screen references
+      (from the screen spec's "Component composition" section — read
+      only that section, not the whole spec)
+    - `api_endpoints` and `events` — from `03-api-screen-map.md` for
+      this screen (read only the relevant rows)
+
+    For each component group, record:
+    - `name`, `spec_file`, `variants` (from the brief's header)
+
+    Also record the paths to:
+    `handoff_index`, `design_brief`, `tokens_file` (04-design-tokens.json),
+    `platform_mapping`, `breakpoints`, `api_screen_map`, `accessibility`.
+
+    **Step 5 — Write `read_order`.**
+    Include an explicit ordered list of which files the developer should
+    read, in what order, and why. Example:
+    ```json
+    "read_order": [
+      {"step": 1, "file": "ux/99-handoff-index.md", "why": "entry point"},
+      {"step": 2, "file": "ux/02-screen-inventory.md", "why": "screen list"},
+      {"step": 3, "file": "ux/04-design-tokens.json", "why": "source of truth — read ONCE, translate to src/theme/index.ts"},
+      {"step": 4, "file": "ux/06-platform-mapping.md", "why": "token translation — read ONCE"},
+      {"step": 5, "file": "ux/03-api-screen-map.md", "why": "grep per screen, don't read whole if large"},
+      {"step": 6, "file": "ux/07-screens/<screen>.md", "why": "per-screen, read when implementing that screen"},
+      {"step": 7, "file": "ux/05-components/<group>.md", "why": "per-component, read when first needed"}
+    ]
+    ```
+
+    **Step 6 — Write the manifest.**
+    Write `{base_path}/reports/ux-manifest.json` with
+    `FileWriterTool`. Do NOT dump any full file contents into the JSON —
+    the manifest is a pointer map, not a content cache.
+
+    Output the manifest as your final JSON. No commentary after the JSON
+    begins.
+  expected_output: >
+    A compact UXManifest JSON at
+    `{base_path}/reports/ux-manifest.json` with `workspace_layout`,
+    `rn_app_root`, `ux_present`, UX artifact paths, per-screen reading
+    plans, and an explicit `read_order`. Contains no full file contents.
+  agent: ux_reader
+
+
+development_task:
+  description: >
+    Using the architecture in `{base_path}/reports/architecture.md`,
+    the UX manifest at `{base_path}/reports/ux-manifest.json`
+    (produced by `ux_discovery_task`), and the UX handoff package it
+    points to, implement the React Native app.
+
+    Implement the following work packages in OpenProject:
+
+    {tickets} OR `{base_path}/reports/openproject_tickets.json`
+
+    **Step 0 — Read the UX manifest.**
+    Read `{base_path}/reports/ux-manifest.json` with `FileReadTool`.
+    It tells you:
+    - `workspace_layout`: "monorepo" or "single"
+    - `rn_app_root`: path to the RN app package
+    - `ux_present`: whether UX artifacts exist
+    - `read_order`: the exact ordered list of files to read
+    - `screens[]`: name, route, spec_file, component_groups, api_endpoints
+    - `component_groups[]`: name, spec_file, variants
+
+    If `ux_present` is `false`, skip the UX steps below and implement
+    from the architecture document alone. Set `ux_manifest_used: false`
+    in your output JSON.
+
+
+    **Step 0.5 - Read every assigned work package.**
+       **Team filter (mandatory):** the OpenProject project may contain BOTH
+       backend, mobile and frontend work packages. Inspect the `{tickets}` list
+       passed to you and **skip any ticket whose subject does not start
+       with `[Mobile]`** (its `Team:` line must also be `mobile`).
+       Do NOT implement a backend ticket, do NOT comment on it, and do NOT
+       change its status — ignore it and move on. The backend crew owns
+       those tickets.
+
+       For each remaining ticket, call `get_work_package` with its `id` to
+       read the full description and acceptance criteria. Each ticket names
+       its spec — look for a line `Screen: <name> (ux/<path>.md)`:
+       - If `<path>` starts with `07-screens/`, it is a screen spec — read
+         that file.
+       - If `<path>` starts with `05-components/`, it is a shared component
+         brief (e.g. `AppShell`) — read that file plus
+         `ux/99-handoff-index.md` for how it is composed.
+       If no `Screen:` line exists, record
+       `{"kind":"ticket_missing_screen_id","detail":"<ticket id>"}` in
+       `open_questions[]` and look the spec up in `ux/99-handoff-index.md`
+       by matching the ticket's summary against the screen inventory.
+       Never guess by inventing a screen that is not in
+       `02-screen-inventory.md`.
+
+    **Step 1 — Read the architecture.**
+    Read `{base_path}/reports/architecture.md` (monorepo root) —
+    or `<rn_app_root>/docs/architecture.md` if the monorepo has per-app
+    docs. Read `<rn_app_root>/package.json` (NOT the root package.json
+    in a monorepo) to detect:
+    - Framework: `expo` (SDK version) vs bare `react-native`
+    - Router: `expo-router` (file-based `app/`) vs `@react-navigation/native`
+    - Styling system: StyleSheet / NativeWind / styled-components / Tamagui
+    - Target platforms: ios / android / web
+
+    **Step 2 — Build the RN theme from design tokens (read ONCE).**
+    Read `ux/04-design-tokens.json` and `ux/06-platform-mapping.md` ONCE
+    each. Write `src/theme/index.ts` translating tokens to typed RN
+    theme objects (`theme.colors`, `theme.spacing`, `theme.radii`,
+    `theme.typography`, `theme.motion`). Follow the platform-mapping
+    guidance exactly. After writing the theme file, you NEVER need to
+    read those two UX files again — import from `src/theme/index.ts`.
+
+    **Step 3 — Implement screens selectively, one at a time.**
+    For each screen in `ux-manifest.json`'s `screens[]`:
+    a. Read ONLY `ux/07-screens/<screen>.md` — not other screens' specs.
+    b. Read ONLY the component briefs named in that screen's
+       `component_groups[]` — not all component briefs. If you have
+       already read a component brief for an earlier screen, do NOT
+       re-read it — reuse your existing component.
+    c. Read the screen's API entries from `ux/03-api-screen-map.md` —
+       if the file is large, grep for the screen name instead of reading
+       the whole file.
+    d. Implement the screen, wiring:
+       - Components under `src/components/<Group>/` built according to
+         the brief's variants, sizes (44px touch floor enforced),
+         interaction states (rest / hover / press / focus-visible /
+         disabled / loading / error), token allowlist, and accessibility
+         notes.
+       - Data bindings from the screen spec's "Data binding table" —
+         hook up API clients to the endpoints named in the API map.
+       - Loading, empty, error, and partial-failure states as specified.
+       - Accessibility annotations: `accessibilityLabel`,
+         `accessibilityRole`, `accessibilityHint`, `accessibilityState`,
+         and `accessibilityLiveRegion` where the spec calls for dynamic
+         announcements.
+       - Platform deviations from the screen spec's "Platform-specific
+         deviations" section (ripple on Android, opacity press state on
+         iOS, etc.).
+    e. Complete one screen (spec → components → file write) BEFORE
+       reading the next screen's spec. Never hold all screen specs in
+       context simultaneously.
+
+    **Step 4 — Shared component library (only referenced groups).**
+    Build `src/components/<Group>/` for each component group referenced
+    by the screens you implemented. Read each component brief ONCE when
+    you first need it, then write the component. Do NOT read component
+    briefs for groups that no screen uses.
+
+    **Step 5 — Generate files with `FileWriterTool`.**
+    Check `<rn_app_root>/` for existing files and generate ONLY missing
+    ones. Ensure imports are not dangling. Required files:
+    - Entry point: `index.js` (bare RN) or `app/_layout.tsx` (expo-router)
+    - Every screen, component, hook, store, API client
+    - `src/theme/index.ts` (from Step 2)
+    - `app.json` / `app.config.ts` (Expo) with `expo.name`, `expo.slug`,
+      `expo.scheme`, `expo.ios.bundleIdentifier`, `expo.android.package`,
+      `expo.plugins` (one entry per native module that requires one),
+      `expo.ios.infoPlist.*` and `expo.android.permissions[]` for every
+      permission in the architecture.
+    - `tsconfig.json` (if absent) with `"jsx": "react-jsx"`,
+      `"strict": true`, `"types": ["react-native", "jest"]`,
+      and `"paths": { "@/*": ["./src/*"] }`. DO NOT add `"dom"` to `lib`.
+    - `babel.config.js` if absent.
+    - `metro.config.js` — REQUIRED for monorepos even if absent. Must
+      include `watchFolders` pointing at the workspace root and
+      `resolver.nodeModulesPaths` for hoisted deps.
+    - `.env.example` listing every env var (`EXPO_PUBLIC_*` for Expo).
+
+    **Step 6 — Run checks.**
+    cd into `<rn_app_root>` and run `tsc --noEmit` and `eslint .` once.
+    Fix anything you introduced.
+
+    **Step 7 — Update tickets and commit.**
+    - `add_work_package_comment` with the commit hash or file paths changed.
+    - `update_work_package` → status = Resolved.
+    - Never change ticket `type` or `project` fields.
+    - Commit all files with `mcp-server-git`.
+
+    **Step 8 — Produce the final JSON.**
+    After all files are written and committed, produce ONLY a JSON object
+    with the structure below. No text, commentary, or tool calls after the
+    JSON begins. Your final message must start with `{` and end with `}`.
+
+    **Step 9 — write the report BEFORE the JSON.**
+    Save `{base_path}/reports/mobile-implementation-report.md` with
+    front-matter `framework: <expo|bare>`, `expo_sdk_version`,
+    `platforms[]`, `rn_app_root`, `entry_point`, `screens[]`,
+    `ux_handoff_present: <bool>`, `architecture_gaps[]`. The fixer crew
+    detects the project kind from this file; if it is missing, the fixer
+    falls back to grepping `package.json` and you lose fidelity on
+    `ux_handoff_present` and `architecture_gaps[]`.
+
+    ```json
+    {
+      "framework": "expo",
+      "expo_sdk_version": "51",
+      "router": "expo-router",
+      "platforms": ["ios", "android"],
+      "entry_point": "app/_layout.tsx",
+      "package_manager": "npm",
+      "workspace_layout": "monorepo",
+      "rn_app_root": "apps/mobile",
+      "ux_manifest_used": true,
+      "screens": [
+        {"name": "HomeScreen", "path": "app/(tabs)/index.tsx",
+         "route_name": "index", "navigator": "(tabs)",
+         "params": [], "platform_specific": false,
+         "spec_file": "ux/07-screens/home-screen.md"}
+      ],
+      "navigators": [
+        {"name": "(tabs)", "type": "bottom-tabs",
+         "screens": ["index", "settings"]}
+      ],
+      "components": [
+        {"name": "Button", "path": "src/components/Button/Button.tsx",
+         "props": ["onPress", "title"], "exports": ["Button"],
+         "component_brief": "ux/05-components/button.md"}
+      ],
+      "state_stores": [
+        {"name": "authStore", "path": "src/stores/auth.ts",
+         "pattern": "zustand", "slices": ["user", "token"]}
+      ],
+      "api_clients": [
+        {"name": "userApi", "path": "src/api/user.ts",
+         "endpoints": ["GET /users/me"]}
+      ],
+      "hooks": ["useAuth"],
+      "styles": {"system": "stylesheet", "theme_file": "src/theme/index.ts"},
+      "native_modules": [
+        {"name": "@react-native-async-storage/async-storage",
+         "purpose": "persist auth token", "autolinked": true}
+      ],
+      "permissions": [
+        {"platform": "ios", "key": "NSCameraUsageDescription",
+         "description": "Scan QR codes"}
+      ],
+      "dependencies": [
+        {"name": "react-native-safe-area-context", "version": "4.10.5"}
+      ],
+      "env_vars_required": ["EXPO_PUBLIC_API_URL"]
+    }
+    ```
+
+    Save the final report at `{base_path}/reports/mobile-implementation-report.md`.
+  expected_output: "A valid ReactNativeImplementation JSON object."
+  agent: developer

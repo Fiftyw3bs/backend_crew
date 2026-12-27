@@ -1,116 +1,200 @@
 
 generate_artifacts_task:
   description: >
-    Read the architecture document from `./{project_name}/reports/architecture.md` and source files from `./{project_name}/src` and generate all necessary DevOps artifacts.
+    Inspect the project at `{base_path}/` and produce a **complete but
+    minimal** set of deployment artifacts, reusing anything that already
+    exists and is valid.
 
-    **Step-by-step process:**
-    1. Use `FileReadTool` to read `./{project_name}/reports/architecture.md`.
-    2. Parse the architecture to identify:
-       - Application type (Node.js, Python, etc.)
-       - Ports exposed
-       - Environment variables needed
-       - Dependencies (databases, caches)
-       - Any microservices or services
-    3. Generate a `Dockerfile` (multi‑stage if appropriate) that:
-       - Uses a suitable base image
-       - Copies source files
-       - Installs dependencies
-       - Exposes the required ports
-       - Sets up the entrypoint/command
-    4. Generate Kubernetes manifests under `./{project_name}/k8s/`:
-       - `deployment.yaml` (replicas, pod spec, image pull policy, environment variables)
-       - `service.yaml` (ClusterIP, NodePort, or LoadBalancer)
-       - `configmap.yaml` (if environment variables are defined)
-       - `secret.yaml` (if any secrets are referenced – use placeholders)
-    5. (Optional) Generate a `docker-compose.yaml` for local testing.
-    6. Write all files using `FileWriterTool`.
-    7. Save a generation report to `./{project_name}/reports/artifact-generation.md`.
+    **Step 1 — Scan for existing artifacts (do this first).**
+    Read the architecture at `{base_path}/reports/architecture.md`.
+    Then scan the project (respect `.gitignore`; ignore `node_modules/`,
+    `dist/`, `build/`, `.git/`, `coverage/`):
+      - `Dockerfile`, `Dockerfile.*`, `.dockerignore`
+      - `k8s/`, `kubernetes/`, `manifests/`, `deploy/` directories
+      - `docker-compose.yml`, `docker-compose.yaml`, `compose.yaml`
+      - `Chart.yaml` (Helm chart)
+      - `scripts/build-images.sh` (and any `build-images.sh` /
+        `build-docker.sh` at repo root)
+    Record every path found in `reused_files`.
 
-    The final output must be a JSON object:
+    **Step 2 — Validate reused artifacts (light touch only).**
+    For each existing file:
+      - Dockerfile: does it have `FROM`, a copy of the app, and a `CMD` /
+        `ENTRYPOINT`? If yes → reuse as-is.
+      - Kubernetes Deployment: does it have `spec.template.spec.containers[].image`?
+        If yes → reuse, but record the image reference so the build task can
+        keep it consistent.
+      - Service / ConfigMap / Secret: if present and structurally valid → reuse.
+      - `scripts/build-images.sh`: if present, has an executable shebang,
+        and has at least one `docker build` line → reuse as-is.
+    Do **not** rewrite a valid existing file. If an existing file is
+    structurally invalid (e.g. Dockerfile has no CMD, build script is empty
+    or has no `docker build` lines), regenerate **only that file** and note
+    why.
+
+    **Step 3 — Generate only missing artifacts.**
+    From `architecture.md`, determine: app type, ports, env vars, backing
+    services (DB/cache), and service topology. Then generate, only if missing:
+      - `Dockerfile` (multi-stage where appropriate)
+      - `k8s/deployment.yaml` (replicas, env vars, `imagePullPolicy: IfNotPresent`)
+      - `k8s/service.yaml`
+      - `k8s/configmap.yaml` (if env vars are defined)
+      - `k8s/secret.yaml` (placeholders only, never real secrets)
+      - `docker-compose.yaml` (optional, for local testing)
+      - `scripts/build-images.sh` — **see Step 6 for its exact contents**.
+
+    **Step 4 — Reconcile names and references.**
+    Ensure the Deployment's container port matches the Service's
+    `targetPort`, and that the image reference in the Deployment is a
+    placeholder that the build step will overwrite with the real
+    `<image_name>:<tag>` (e.g. `REPLACE_ME:latest`) with `imagePullPolicy: IfNotPresent`.
+
+    **Step 5 — Write files and report.**
+    Use `FileWriterTool` for every generated file (including
+    `scripts/build-images.sh`). Make the script executable with `chmod +x`
+    via `sandbox_exec` if available (optional — the caller may chmod it).
+    Write a summary to `{base_path}/reports/artifact-generation.md`
+    listing generated vs. reused artifacts and any deviations from
+    `architecture.md`. Include `scripts/build-images.sh` in the
+    `generated_files` array (or `reused_files` if it was reused).
+
+    **Step 6 — Enumerate Dockerfiles for the build step.**
+    For every Dockerfile you produced *or* reused, emit one entry with:
+      - `path`       – monorepo-relative path to the Dockerfile
+      - `context`    – monorepo-relative directory the Dockerfile expects as its
+                      build context. **This is usually the Dockerfile's own
+                      parent directory** (e.g. `services/gateway`), NOT the repo
+                      root — but use `.` only if the Dockerfile actually COPYs
+                      from the repo root. When in doubt, inspect the Dockerfile's
+                      `COPY`/`ADD` sources and pick the shallowest directory that
+                      contains them all.
+      - `image_name`, `tag` – as before
+
+    **Then generate `scripts/build-images.sh`** (unless one already exists
+    and is valid per Step 2). The script MUST:
+      - start with `#!/usr/bin/env bash`
+      - use `set -euo pipefail`
+      - include a short header comment: what it does and
+        `# Usage: bash scripts/build-images.sh` (run from the project root)
+      - contain **exactly one `docker build` line per entry in the
+        `dockerfiles` array above**, in the same order, of the form:
+          `docker build -f <path> -t <image_name>:<tag> <context>`
+      - use relative paths (the script is executed from the project root)
+      - contain no interactive prompts, no `docker push`, and no `docker login`
+        (pushing is handled separately by the Python build step)
+      - end with a final `echo "All images built."` (or similar)
+
+    **git commit** via `mcp-server-git`.
+    
+    Example for a `dockerfiles` array containing
+    `{path: "services/gateway/Dockerfile", context: "services/gateway",
+      image_name: "gateway-service", tag: "latest"}`:
+
+      ```bash
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      # Build all Docker images for the project.
+      # Usage (from the project root): bash scripts/build-images.sh
+
+      docker build -f services/gateway/Dockerfile \
+        -t gateway-service:latest services/gateway
+
+      echo "All images built."
+      ```
+
+    **Final message — emit JSON only:**
     ```json
     {
-      "generated_files": ["Dockerfile", "k8s/deployment.yaml", "k8s/service.yaml"],
+      "generated_files": ["Dockerfile", "k8s/deployment.yaml", "scripts/build-images.sh"],
+      "reused_files": ["docker-compose.yaml"],
+      "dockerfiles": [
+        {
+          "path": "services/gateway/Dockerfile",
+          "context": "services/gateway",
+          "image_name": "gateway-service",
+          "tag": "latest"
+        }
+      ],
+      "build_script": "scripts/build-images.sh",
       "errors": []
     }
     ```
+    No prose, no code fences.
   expected_output: >
-    A JSON object listing all generated files.
+    A valid `ArtifactGenerationReport` JSON object with a non-empty
+    `dockerfiles` array and a non-empty `build_script` path.
   agent: devops_engineer
-
-build_images_task:
-  description: >
-    Build Docker image(s) for the application.
-    Assumes the Dockerfile has already been generated by the `generate_artifacts_task`.
-
-    **Step-by-step process:**
-    1. Locate the Dockerfile(s) in the project (default: `./Dockerfile`).
-    2. Determine the image name and tag (e.g., from `package.json` version or git commit).
-    3. Use the `docker` MCP server to build the image:
-    4. Verify that the image was built successfully (list images or run a test container).
-    5. Produce a JSON output with the structure defined in `BuildReport`.
-
-    Save a detailed build log to `./{project_name}/reports/docker-build.md`.
-  expected_output: >
-    A valid JSON object matching BuildReport:
-    {
-      "image_name": "myapp",
-      "tag": "latest",
-      "success": true,
-      "log": "Build output summary"
-    }
-  agent: docker_builder
 
 deploy_to_k8s_task:
   description: >
-    Deploy the built image to a Kubernetes cluster.
-    Assumes Kubernetes manifests have already been generated by the `generate_artifacts_task`.
+    Deploy the registry-hosted image to Docker Desktop's Kubernetes cluster.
 
-    **Step-by-step process:**
-    0. Read the `BuildReport` from the preceding task (provided in your context).
-       If `success` is false, abort immediately and report the build log as the error.
-       The image to deploy is exactly `<image_name>:<tag>` from that report —
-       do not invent or substitute a different reference.
-    1. Locate Kubernetes manifests in `./k8s/` (deployment.yaml, service.yaml, etc.).
-    2. Reconcile the image reference:
-       - Use `FileReadTool` to read `k8s/deployment.yaml`.
-       - Verify that every `spec.template.spec.containers[].image` equals
-         `<image_name>:<tag>` from the BuildReport.
-       - If it differs (the manifest was written before the build and may contain
-         a placeholder or an older tag), rewrite the manifest with `FileWriterTool`
-         using the correct reference. Do this for every workload manifest
-         (Deployment, Job, CronJob) that references the image.
-       - Also ensure `imagePullPolicy` is explicitly set to `IfNotPresent`
-         (or `Never` when deploying to Docker Desktop's local cluster).
-    3. Apply each manifest using the `k8s` MCP server:
-       - Call `resources_create_or_update` with the manifest content as the
-         `resource` parameter. Validation runs automatically server-side;
-         if it fails, fix the source manifest and retry — never bypass it.
-    4. (Optional) Verify rollout via `resources_get` on the Deployment and check
-       `status.availableReplicas` equals `spec.replicas` with `Available=True`.
-    5. Verify health: `pods_list` for Running/Ready pods, `resources_list` for
-       Service/ConfigMap/Secret; use `pods_log` if a pod is unhealthy.
-    6. Produce a JSON output matching `DeploymentReport`.
+    **Step 0 — Read the build report.**
+    Read `{base_path}/reports/build-report.json` with FileReadTool.
+    This file is written by the Python build step that runs immediately after
+    artifact generation (it is **not** a crew task). It contains one entry per
+    Dockerfile with `{image_name, tag, success, log, dockerfile_path}`.
+    - If any entry has `success: false`, abort the deployment and echo the
+      failing log. Do not fabricate an image reference.
+    - For each successful entry, the image reference is exactly
+      `<image_name>:<tag>`.
 
-    Save a detailed deployment report to `./{project_name}/reports/k8s-deploy.md`.
-  expected_output: >
-    A valid JSON object matching DeploymentReport:
+    **Step 1 — Reconcile image references.**
+    Read k8s/deployment.yaml (and any Job/CronJob) with FileReadTool.
+    For every spec.template.spec.containers[].image:
+      - Replace with <image_name>:<tag> if it differs
+        (including the REPLACE_ME:latest placeholder).
+      - Set imagePullPolicy: IfNotPresent — the image is in the in-node
+        registry at localhost:5000 and containerd trusts it as insecure.
+        Never is wrong (nothing is in the local image store); Always would
+        re-pull on every pod restart.
+    Write the corrected manifests back with FileWriterTool.
+
+    **Step 2 — Apply manifests.**
+    For each file under {base_path}/k8s/, call
+    resources_create_or_update with the full YAML content and an explicit
+    namespace. If validation fails, fix the source manifest and retry —
+    never bypass validation.
+
+    **Step 3 — Verify rollout.**
+    - resources_get on the Deployment; confirm
+      status.availableReplicas == spec.replicas.
+    - pods_list for Running/Ready pods.
+    - If a pod is ImagePullBackOff, read pods_log and check that the
+      registry Pod in the registry namespace is Running; record the error
+      in errors.
+    - If a pod is not Ready, use pods_log to inspect it.
+
+    **Step 4 — Write the report.**
+    Save {base_path}/reports/k8s-deploy.md with the applied resource
+    list, the exact image reference used, rollout status, and any pod
+    errors.
+
+    **Final message — emit JSON only:**
+    ```json
     {
       "success": true,
       "deployed_resources": ["deployment/myapp", "service/myapp-svc"],
       "errors": []
     }
+    ```
+  expected_output: >
+    A valid DeploymentReport JSON with success: true and non-empty
+    deployed_resources.
   agent: k8s_operator
+
 
 pipeline_summary_task:
   description: >
     Read the three reports produced earlier in this crew:
-      - ./{project_name}/reports/artifact-generation.md
-      - ./{project_name}/reports/docker-build.md
-      - ./{project_name}/reports/k8s-deploy.md
+      - `{base_path}/reports/artifact-generation.md`
+      - `{base_path}/reports/build-report.json`
+      - `{base_path}/reports/k8s-deploy.md`
     Do NOT re-run generation, build, or deploy. Do NOT call any MCP tools.
-    Compose a single DeploymentReport that reflects the outcome already
-    recorded in those files, and write it to
-    ./{project_name}/reports/pipeline-summary.md.
+    Compose a single `DeploymentReport` that reflects what those files
+    already record, and write it to
+    `{base_path}/reports/pipeline-summary.md`.
   expected_output: >
-    A valid JSON object matching DeploymentReport.
+    A valid `DeploymentReport` JSON object.
   agent: devops_engineer
